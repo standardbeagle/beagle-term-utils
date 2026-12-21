@@ -85,3 +85,10 @@ test("a view's own tooltip is used as given, with no click line of ours (BeagleT
   };
   assert.equal(statusItem(spec, 1, "line", NOW, undefined).title, "head\n\n\u00a0\u00a0detail");
 });
+
+test("a refilling window says so, with no negative rate", () => {
+  const refill: UsageModel = { ...m, hostErrors: [], accounts: [acct("agy", "g@example.com", 98, { burn: { pctPerHour: -1.2, spanMs: H, verdict: "ok" } })] };
+  const t = statusTooltip(refill, NOW, 10_000);
+  assert.match(t, /│ refilling$/m);
+  assert.doesNotMatch(t, /-1\.2|%\/h/);
+});
