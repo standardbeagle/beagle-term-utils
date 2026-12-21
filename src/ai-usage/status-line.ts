@@ -55,7 +55,7 @@ function shortLabel(label: string): string {
 function segment(a: AccountView, named: boolean, now: number, wide: boolean): string {
   const left = Math.round(a.leftPct ?? 0);
   const eta = etaText(a.burn, now);
-  const shownEta = eta === "" || (eta === "ok to reset" && !wide) || left <= 0 ? "" : ` ${eta}`;
+  const shownEta = eta === "" || (a.burn?.verdict === "ok" && !wide) || left <= 0 ? "" : ` ${eta}`;
   return `${ICON[a.tool]} ${named ? `${shortLabel(a.label)} ` : ""}${usageBar(left)} ${String(left)}%${shownEta}`;
 }
 
@@ -77,7 +77,7 @@ export function statusText(m: UsageModel, now: number, width: number): string {
   if (width === NARROW) {
     const eta = etaText(worst.burn, now);
     const left = Math.round(worst.leftPct ?? 0);
-    return `${ICON[worst.tool]}${usageBar(left)} ${String(left)}%${eta === "" || eta === "ok to reset" || left <= 0 ? "" : ` ${eta}`}`;
+    return `${ICON[worst.tool]}${usageBar(left)} ${String(left)}%${eta === "" || worst.burn?.verdict === "ok" || left <= 0 ? "" : ` ${eta}`}`;
   }
   const wide = width === WIDE;
   const segs = accounts.map((a) => segment(a, named(a), now, wide));

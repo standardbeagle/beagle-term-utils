@@ -8,7 +8,7 @@
 // whose detail lines hang off a "│" rule, blank lines between blocks, every line wrapped at WRAP by us. Blocks that do
 // not fit the budget are counted in a last line instead of being cut mid-line by the daemon.
 
-import { etaText } from "./burn.ts";
+import { etaText, rateText } from "./burn.ts";
 import { leftOf, TOOL_NAME, type AccountView, type UsageModel } from "./model.ts";
 import type { UsageWindow } from "./probe.ts";
 import { ICON, textWidth, usageBar, worstFirst } from "./status-line.ts";
@@ -57,7 +57,8 @@ function accountBlock(a: AccountView, now: number): string[] {
   for (const w of a.windows) lines.push(windowLine(w, now));
   const eta = etaText(a.burn, now);
   if (eta !== "" && a.burn !== undefined && (a.leftPct ?? 0) > 0) {
-    lines.push(`${RULE}${eta} · ${String(Math.round(a.burn.pctPerHour * 10) / 10)}%/h`);
+    const rate = rateText(a.burn);
+    lines.push(`${RULE}${eta}${rate === eta ? "" : ` · ${rate}`}`);
   }
   return lines;
 }

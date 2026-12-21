@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { burnOf, currentPeriod, etaText, roughly, type Sample } from "./burn.ts";
+import { burnOf, currentPeriod, etaText, rateText, roughly, type Sample } from "./burn.ts";
 
 const MIN = 60_000;
 const H = 60 * MIN;
@@ -61,4 +61,24 @@ test("estimates are said as estimates", () => {
   assert.equal(roughly(20 * MIN), "~20m");
   assert.equal(roughly(3 * H + 10 * MIN), "~3h");
   assert.equal(roughly(80 * H), "~3d");
+});
+
+test("a rolling window refilling (% left rising, used falling a little at a time) is said as refilling, never projected", () => {
+  // Used 30 → 27 over an hour in half-point steps: one period (no step is a reset), a negative slope.
+  const rising = [60, 50, 40, 30, 20, 10, 0].map((ago, i) => s(ago, 30 - i * 0.5, NOW + 3 * H));
+  const b = burnOf(rising, NOW);
+  assert.ok(b !== undefined);
+  assert.ok(b.pctPerHour < 0, String(b.pctPerHour));
+  assert.equal(b.verdict, "ok");
+  assert.equal(b.outAt, undefined);
+  assert.equal(etaText(b, NOW), "refilling");
+  assert.equal(rateText(b), "refilling");
+  // With no reset known, a falling series still never runs out.
+  const noReset = burnOf([60, 30, 0].map((ago, i) => s(ago, 50 - i)), NOW);
+  assert.equal(noReset?.verdict, "ok");
+  assert.equal(noReset.outAt, undefined);
+  // A rising rate is a rate.
+  assert.equal(rateText(burnOf([s(60, 10), s(0, 22)], NOW)), "12%/h");
+  // Flat is not refilling.
+  assert.equal(etaText(burnOf([s(60, 30), s(0, 30)], NOW), NOW), "ok to reset");
 });

@@ -3,7 +3,7 @@ import { choose, filterBar, toggle, token } from "../lib/filter.ts";
 import { mdText } from "../lib/pin.ts";
 import { bar, html, type Html, inTime, pill, type Tone } from "../lib/html.ts";
 import { clock, duration, until } from "../lib/time.ts";
-import { etaText } from "./burn.ts";
+import { etaText, rateText } from "./burn.ts";
 import { type AccountView, leftOf, TOOL_NAME, TOOL_ORDER, type UsageModel } from "./model.ts";
 import { etaDetail } from "./status-line.ts";
 import type { Tool, UsageWindow } from "./probe.ts";
@@ -107,8 +107,8 @@ function accountRows(a: AccountView, now: number): Html {
   const status = a.error !== undefined ? pill("not read", "bad") : pill(a.leftPct === undefined ? "balance" : `${String(Math.round(a.leftPct))}% left`, toneOf(a.leftPct));
   const level = a.leftPct === undefined ? "unknown" : a.leftPct < LOW ? "low" : "ok";
   const eta = etaText(a.burn, now);
-  const rate = a.burn === undefined ? "" : `${String(Math.round(a.burn.pctPerHour * 10) / 10)}%/h over the last ${duration(a.burn.spanMs)}`;
-  const etaPill = eta === "" || (a.leftPct ?? 0) <= 0 ? "" : html`<span title="${rate}">${pill(eta, eta === "ok to reset" ? "ok" : "warn")}</span>`;
+  const rate = a.burn === undefined ? "" : `${rateText(a.burn)} over the last ${duration(a.burn.spanMs)}`;
+  const etaPill = eta === "" || (a.leftPct ?? 0) <= 0 ? "" : html`<span title="${rate}">${pill(eta, a.burn?.verdict === "ok" ? "ok" : "warn")}</span>`;
   return html`<tbody data-row data-f-host="${[...new Set(a.hosts.map(hostOf))].join(" ")}" data-f-level="${level}"><tr class="acct"><td colspan="4"><b>${a.label}</b> ${a.plan === undefined ? "" : html`<span class="muted">${a.plan}</span>`} ${status} ${etaPill}
 <span class="muted">· ${hostsText(a.hosts)}</span>
 ${a.error === undefined ? "" : html`<div class="err">${a.error}</div>`}</td></tr>

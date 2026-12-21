@@ -15,7 +15,7 @@ export interface Sample {
 }
 
 export interface Burn {
-  /** Percent of the window used per hour, over the readings used (negative or 0: not going up). */
+  /** Percent of the window used per hour, over the readings used (0: flat; negative: a rolling window refilling). */
   readonly pctPerHour: number;
   /** How long the readings span. */
   readonly spanMs: number;
@@ -64,6 +64,7 @@ export function burnOf(samples: readonly Sample[], now: number): Burn | undefine
   const pctPerHour = (newest.usedPct - oldest.usedPct) / (spanMs / 3_600_000);
   const left = Math.max(0, 100 - newest.usedPct);
   if (left <= 0) return { pctPerHour, spanMs, verdict: "out", outAt: newest.at };
+  // Flat or falling (a rolling window refilling): nothing to project from, so it never runs out at this rate.
   if (pctPerHour <= 0) return { pctPerHour, spanMs, verdict: "ok" };
   const outAt = newest.at + (left / pctPerHour) * 3_600_000;
   const resetsAt = newest.resetsAt;
@@ -80,10 +81,21 @@ export function roughly(ms: number): string {
   return `~${String(Math.round(h / 24))}d`;
 }
 
-/** "out in ~3h", "out now", "ok to reset", or "" with no burn. */
+/** Whether the window is refilling: a rolling window whose use is falling as old use ages out of it. */
+export function refilling(b: Burn): boolean {
+  return b.verdict === "ok" && b.pctPerHour < 0;
+}
+
+/** The rate as said: "12%/h", or "refilling" (never a negative rate). */
+export function rateText(b: Burn | undefined): string {
+  if (b === undefined) return "";
+  return refilling(b) ? "refilling" : `${String(Math.round(b.pctPerHour * 10) / 10)}%/h`;
+}
+
+/** "out in ~3h", "out now", "ok to reset", "refilling", or "" with no burn. */
 export function etaText(b: Burn | undefined, now: number): string {
   if (b === undefined) return "";
-  if (b.verdict === "ok") return "ok to reset";
+  if (b.verdict === "ok") return refilling(b) ? "refilling" : "ok to reset";
   const at = b.outAt ?? now;
   return at <= now ? "out now" : `out in ${roughly(at - now)}`;
 }
