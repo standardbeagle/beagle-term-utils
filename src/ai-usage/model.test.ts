@@ -133,12 +133,12 @@ test("renderings: headroom per tool, hosts compressed, failures shown, names esc
   ], NOW);
   assert.equal(bestOf(m, "claude")?.id, "claude:2");
   const text = renderText(m, NOW);
-  assert.match(text, /Claude: <b>me<\/b>@example.com week 47% left/);
+  assert.match(text, /<b>me<\/b>@example.com — box1\n {6}pace unknown · 53% used\n {6}▰▰▰▰▱▱▱▱▱▱ 5h 37% used resets in ~2h/);
   assert.match(text, /team@example.com \[max 20x\] — box1/);
   assert.match(text, /winbox: no node/);
   const html = renderBody(m, NOW).value;
   assert.ok(html.includes(`data-in="${String(NOW + 7 * H)}" data-pre="resets ">resets in 7h<`));
-  assert.equal(brief(m), "claude 47% · agy 95% · 1 hosts not read");
+  assert.equal(brief(m), "claude 53% used · agy 5% used · 1 hosts not read");
   assert.ok(!html.includes("<b>me</b>"), "labels are escaped");
   assert.ok(html.includes("Hosts not read"));
   assert.match(html, /<tbody data-row data-f-host="box1" data-f-level="low">/);
@@ -150,23 +150,23 @@ test("renderings: headroom per tool, hosts compressed, failures shown, names esc
   assert.deepEqual([toneOf(5), toneOf(20), toneOf(80), toneOf(undefined)], ["bad", "warn", "ok", "muted"]);
 });
 
-test("alerts: below 10% once, again when used up, 'back to N%' on reset, kept while unread", async () => {
+test("alerts: below 10% left once, again when empty, 'down to N% used' on reset, kept while unread (an unpaced pool)", async () => {
   const { usageAlerts } = await import("./alerts.ts");
   const at = (pct: number) => buildModel([host("runner1", [
-    acct({ id: "claude:team", label: "team@example.com", windows: [{ name: "week", usedPct: 100 - pct, resetsAt: NOW + 7 * H }] }),
+    acct({ id: "agy:team", tool: "agy", label: "team@example.com", windows: [{ name: "Claude models", usedPct: 100 - pct, resetsAt: NOW + 7 * H }] }),
   ])], NOW);
   const low = usageAlerts(at(6), NOW, 10).active;
   assert.equal(low.length, 1);
-  assert.deepEqual([low[0]?.key, low[0]?.sig, low[0]?.severity], ["low:claude:team", "low", "warning"]);
-  assert.match(low[0]?.title ?? "", /team@example.com: 6% left \(week\)/);
-  assert.match(low[0]?.summary ?? "", /^resets in 7h · on runner1$/);
+  assert.deepEqual([low[0]?.key, low[0]?.sig, low[0]?.severity], ["low:agy:team", "low", "warning"]);
+  assert.match(low[0]?.title ?? "", /agy · Antigravity team: 94% used \(Claude models\)/);
+  assert.match(low[0]?.summary ?? "", /^resets \w{3} \d\d:\d\dZ \(in ~7h\) · on runner1$/);
   const empty = usageAlerts(at(0), NOW, 10).active[0];
   assert.deepEqual([empty?.sig, empty?.severity], ["empty", "error"]);
   const back = usageAlerts(at(100), NOW, 10);
   assert.equal(back.active.length, 0);
-  assert.match(back.followUp("low:claude:team", { sig: "empty", title: "", at: 0 })?.title ?? "", /back to 100% left/);
+  assert.match(back.followUp("low:agy:team", { sig: "empty", title: "", at: 0 })?.title ?? "", /down to 0% used/);
   const unread = usageAlerts(buildModel([{ host: "runner1", error: "unreachable: x" }], NOW), NOW, 10);
-  assert.equal(unread.unsure("low:claude:team"), true, "a host not reached clears nothing");
+  assert.equal(unread.unsure("low:agy:team"), true, "a host not reached clears nothing");
 });
 
 test("the pinned line: best account per tool, low ones with their reset, names only where a tool has several", async () => {
@@ -179,7 +179,7 @@ test("the pinned line: best account per tool, low ones with their reset, names o
       acct({ id: "agy:1", tool: "agy", label: "g_x@example.com", windows: [{ name: "Gemini models", usedPct: 5 }] }),
     ]),
   ], NOW);
-  assert.equal(pinSummary(m, NOW), "**claude** alice 47% wk · team 0% wk (resets 7h) │ **codex** 62% 5h │ **agy** 95%");
+  assert.equal(pinSummary(m, NOW), "**claude** alice 53% used wk · team 100% used wk (resets 7h) │ **codex** 38% used 5h │ **agy** 5% used");
   assert.equal(pinSummary(buildModel([], NOW), NOW), "no accounts read");
 });
 
@@ -196,10 +196,10 @@ test("the pinned line and status line lead with the account this host is signed 
   const here = hereHost(local, probes);
   assert.equal(here, "hub", "the machines.txt row that reached this machine names it");
   const m = buildModel(probes, NOW, here);
-  assert.equal(pinSummary(m, NOW), "**claude** alice 34% wk · team 98% wk · carol 0% wk (resets 7h)");
-  assert.equal(brief(m), "claude 34%");
+  assert.equal(pinSummary(m, NOW), "**claude** alice 66% used wk · team 2% used wk · carol 100% used wk (resets 7h)");
+  assert.equal(brief(m), "claude 66% used");
   const elsewhere = buildModel(probes, NOW, "winbox");
-  assert.equal(pinSummary(elsewhere, NOW), "**claude** team 98% wk · carol 0% wk (resets 7h)", "no sign-in here: the best leads");
+  assert.equal(pinSummary(elsewhere, NOW), "**claude** team 2% used wk · carol 100% used wk (resets 7h)", "no sign-in here: the best leads");
   assert.equal(hereHost(local, [host("runner1", [], "m-b1")]), "hub-laptop");
 });
 
