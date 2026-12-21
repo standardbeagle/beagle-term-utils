@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 import { isRecord, parseJson } from "../lib/json.ts";
 import { type MachineRow, readMachines } from "../lib/machines.ts";
 import { run } from "../lib/proc.ts";
-import { buildModel, dropDuplicateHosts, hereHost, type HostProbe, type UsageModel } from "./model.ts";
+import { buildModel, dropDuplicateHosts, hereHost, type HostProbe, type UsageModel, withBurn } from "./model.ts";
+import { readSamples, recordSamples, samplesOf } from "./samples.ts";
 import type { ProbeResult } from "./probe.ts";
 
 const PROBE_FILE = fileURLToPath(new URL("./probe.ts", import.meta.url));
@@ -51,7 +52,12 @@ export async function collect(): Promise<UsageModel> {
   const source = readFileSync(PROBE_FILE, "utf8");
   const [here, there] = await Promise.all([probeHere(source), Promise.all(readMachines().map((m) => probeRow(m, source)))]);
   last = { here, there };
-  return buildModel(dropDuplicateHosts(here, there), Date.now(), hereHost(here, there));
+  return withRecord(buildModel(dropDuplicateHosts(here, there), Date.now(), hereHost(here, there)));
+}
+
+/** Record the model's readings (samples.ts) and give it each account's burn from everything recorded. */
+function withRecord(m: UsageModel): UsageModel {
+  return withBurn(m, recordSamples(samplesOf(m), m.at), m.at);
 }
 
 /** Probe one host again and rebuild the model with its new answer, the other hosts as last read. */
@@ -67,5 +73,7 @@ export async function recheck(host: string): Promise<UsageModel | Error> {
     const prev = last;
     last = { here: prev.here, there: prev.there.map((p) => (p.host === host ? probe : p)) };
   }
-  return buildModel(dropDuplicateHosts(last.here, last.there), Date.now(), hereHost(last.here, last.there));
+  // Not recorded: the other hosts' answers are the last round's, and stamping them now would flatten their rates.
+  const m = buildModel(dropDuplicateHosts(last.here, last.there), Date.now(), hereHost(last.here, last.there));
+  return withBurn(m, readSamples(), m.at);
 }

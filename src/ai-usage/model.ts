@@ -1,5 +1,6 @@
 // Every AI account the fleet is signed in to, once each, with how much of each usage window is left.
 
+import { type Burn, burnOf, type Sample } from "./burn.ts";
 import type { Account, ProbeResult, Tool, UsageWindow } from "./probe.ts";
 
 export interface HostProbe {
@@ -16,6 +17,8 @@ export interface AccountView extends Account {
   readonly leftPct?: number;
   /** That window. */
   readonly binding?: UsageWindow;
+  /** How fast that window is being used, from the readings over time (burn.ts); absent with too few readings. */
+  readonly burn?: Burn;
 }
 
 export interface UsageModel {
@@ -138,4 +141,18 @@ export function parseLatest(v: unknown): UsageModel | undefined {
     typeof a === "object" && a !== null && typeof (a as { tool?: unknown }).tool === "string" && Array.isArray((a as { windows?: unknown }).windows)
     && Array.isArray((a as { hosts?: unknown }).hosts));
   return accountsOk ? (v as UsageModel) : undefined;
+}
+
+/** The model with each account's burn on its binding window, from the recorded readings. */
+export function withBurn(m: UsageModel, samples: readonly Sample[], now: number): UsageModel {
+  return {
+    ...m,
+    accounts: m.accounts.map((a) => {
+      const { burn: _old, ...rest } = a;
+      if (a.binding === undefined || a.error !== undefined) return rest;
+      const window = a.binding.name;
+      const burn = burnOf(samples.filter((x) => x.id === a.id && x.window === window), now);
+      return burn === undefined ? rest : { ...rest, burn };
+    }),
+  };
 }

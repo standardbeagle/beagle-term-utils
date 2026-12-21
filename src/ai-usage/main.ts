@@ -5,6 +5,7 @@ import { DEFAULT_LOW_PERCENT, usageAlerts } from "./alerts.ts";
 import { collect } from "./collect.ts";
 import { parseLatest } from "./model.ts";
 import { brief, pinSummary, renderBody, renderText, statusDetail, subText } from "./render.ts";
+import { burnTone, statusText } from "./status-line.ts";
 
 const USAGE = `ai-usage — what is left on every AI account the fleet is signed in to (Claude, Codex/ChatGPT, agy, opencode)
 
@@ -17,6 +18,11 @@ const USAGE = `ai-usage — what is left on every AI account the fleet is signed
   ai-usage --status       the same line in BeagleTerm's status bar, kept up to date (watches; [--watch s] sets how
                           often), coloured by the low-account alert, cleared when it stops; clicking it opens
                           ai-usage --open. Falls back to --pin where beaglectl has no \`status set\`
+  ai-usage --status --status-width narrow|normal|wide|<n>
+                          how much the item shows: per account an icon, a bar of its tightest window, what is left
+                          and when it runs out at the rate of the last readings ("out in ~3h", once two readings at
+                          least 15 min apart exist). narrow: the worst account; normal (default): what fits in 80
+                          characters, worst first; wide: every account
   ai-usage --open         the full view at once from the last reading any ai-usage made (the --status watcher's),
                           then refreshed and kept up to date until you close its panel (q stops it too)
 
@@ -40,6 +46,8 @@ process.exitCode = await runView(
     brief,
     pin: pinSummary,
     statusDetail,
+    statusText,
+    statusTone: burnTone,
     unreadable: (m) => m.hostErrors.length > 0,
     act,
     alerts: { defaultThreshold: DEFAULT_LOW_PERCENT, read: usageAlerts },

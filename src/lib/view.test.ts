@@ -26,3 +26,17 @@ test("without --open nothing changes", () => {
   assert.equal(a.open, false);
   assert.equal(a.watchS, undefined);
 });
+
+test("--status-width: with --status only, presets or characters, normal by default", () => {
+  const d = parseViewArgs(["--status"], 300);
+  assert.ok(!(d instanceof Error));
+  assert.equal(d.statusWidth, 80);
+  const n = parseViewArgs(["--status", "--status-width", "narrow"], 300);
+  assert.ok(!(n instanceof Error));
+  assert.equal(n.statusWidth, 0);
+  const c = parseViewArgs(["--status", "--status-width", "120"], 300);
+  assert.ok(!(c instanceof Error));
+  assert.equal(c.statusWidth, 120);
+  assert.ok(parseViewArgs(["--status-width", "wide"], 300) instanceof Error, "without --status");
+  assert.ok(parseViewArgs(["--status", "--status-width", "huge"], 300) instanceof Error);
+});

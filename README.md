@@ -122,6 +122,14 @@ fleet-queue --status --watch 30
 - its tone follows the view's alert threshold: `warn` for a task stalled `--alert` minutes or an account under
   `--alert` percent, `bad` for an account used up, `warn` when the refresh could not read everything, else `ok`;
 - its tooltip (`--title`) has a few more lines: the headline, what stalls or runs low, busy machines or hosts not read;
+- `--status-width narrow|normal|wide|<n>` sets how much it shows (ai-usage; default `normal`, which fits BeagleTerm's
+  80-character item). ai-usage shows per account a provider icon (`✻` Claude, `◎` Codex, `◆` agy, `◇` opencode), a
+  five-cell bar of its tightest window (`▰▰▰▱▱` is about 60% used), what is left, and when it runs out at its current
+  rate: `✻ team ▰▰▰▰▱ 30% out in ~3h`. `narrow` is the worst account alone, `normal` is what fits in 80 characters
+  (worst first, then `+N`), `wide` is every account, with `ok to reset` where the rate is known to be safe. The rate
+  is measured, never guessed: it needs two readings of the same window, in the same period, at least 15 minutes
+  apart, within the last 6 hours. With fewer, no ETA is shown. An account that runs out before its reset makes the
+  item `warn`, and one that runs out within the hour makes it `bad`;
 - clicking it opens the full view (`fleet-queue --open`, `ai-usage --open`) in a new terminal.
 
 `--open` is the view as a click wants it: the panel shows at once, from the view's latest reading
@@ -134,6 +142,14 @@ minute for a slow host) and then exited, and BeagleTerm drops a panel when the t
 Stopping the watcher (`q`, Ctrl-C, SIGTERM) clears the item. Where `beaglectl` has no `status set` yet (an older
 BeagleTerm: its `status` verb is the terminal's cwd/git status), the view says so once and pins the line above the
 terminal instead, as `--pin` does. `--status` and `--pin` together is refused.
+
+### ai-usage's readings over time
+
+Every ai-usage collection records each account's windows in `~/.local/state/fleet-views/ai-usage-samples.jsonl`
+(one JSON reading per line: time, account id, window, percent used, reset time). The burn rate comes from it, so a
+restarted watcher keeps its rate and an opened view shares the watcher's readings. It is bounded: 30 days, thinned
+to one reading per account, window and hour after 48 hours, and never more than 60,000 lines (about 3 MB for a month
+of 10 accounts read every 5 minutes). It holds no tokens or emails, only account ids.
 
 ## In your shell prompt
 
