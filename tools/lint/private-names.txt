@@ -1,0 +1,112 @@
+# Names that must not appear in this public repository: private machine names, tailnet addresses and
+# names, personal mailboxes and user names, home directories, client projects. Checked by
+# tools/lint/check-private-names.sh (CI: .github/workflows/ci.yml).
+#
+#   sha256:<hex>  # what it is     a token, stored hashed so this file does not publish the list.
+#                                  Add one with: bash tools/lint/check-private-names.sh --hash 'name'
+#   regex:<pattern>  # what it is  a pattern that is safe to show (Perl syntax).
+#
+# A token is hashed lowercased. The checker hashes every word of every tracked text file and the
+# pieces of it: path segments and adjacent pairs (`a/b`), the parts of `user@host`, a host's first
+# DNS label, and runs of hyphen-separated parts. So `name`, `NAME`, `me@name:22`, `name.example.com`,
+# `name-2` and `win-name` all match `sha256(name)`; `name2` and `hostname` do not. Use neutral
+# examples instead (hub, box1, runner3, winbox, alice@example.com, /home/me).
+#
+# The hashes are unsalted: they stop the list being read, not a guess being confirmed.
+
+regex:(?i)\b100\.(?!64\.0\.)(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}\b  # a tailnet (100.64.0.0/10) address other than the 100.64.0.x examples
+regex:(?i)\b[a-z0-9-]+\.ts\.net\b  # a tailnet MagicDNS name
+regex:(?i)(?:/home/|/Users/|[A-Z]:\\Users\\)(?!me\b|you\b|user\b|dev\b|example\b|\.\.\.|…|<)[a-z0-9._-]+  # a real home directory (examples use me, you, user, dev)
+
+sha256:9bce282422198aed08d5d8809e103ce4e6541801d33c5da771fd9342abc010e2  # personal email
+sha256:325aed36ac974a1c24300fb06cc8d3fac45275a9f37e8fe0d366df6db6b48678  # maintainer mailbox
+sha256:08e2e3c8c59bdb0be1d2d6bd4d4a1a5cc2d8705b37792a7bd6b9e04a443b7fe6  # tailnet address
+sha256:449f939a6c9d5f87652d53f7919343e2ccbce3e334fd844810500592533cd554  # tailnet address
+sha256:b48e845c103b4bea435703b2fcd6b7b4f7733295598f7a8840fb95cdd6ab2eee  # tailnet address
+sha256:adbdd9ec8e78f8a22f6fe2bc8429a1f3724ae273d74c0cabe36c6a8298ceeb5d  # tailnet address
+sha256:0820553125a61c25d70ae1f53e7a4fb0b26c9dde35745fa5b4cb9def5b9355ce  # tailnet address
+sha256:6a28a021e02003fd307abbf591e13941a60a5c5abd05983107c826e8c082799d  # tailnet address
+sha256:012425335cec1dd0f9ca802945f2c6a44db165cfd1d9e7ae896c520e4c6f5e4f  # tailnet address
+sha256:3e1e9c261e4235aa44d70ace3c1923896f528ff520e99c0992e7a8907dd8d32f  # tailnet address
+sha256:7736928c23a1fca6c3a3ca8259c5f2843529b24b8e6da689ce6e619804687e36  # machine name (hub)
+sha256:6182492599d5e3cebb1cda1701efbedd3c6c4c9b2c16364b22a22b1aea39375e  # machine name (hub)
+sha256:62351609dd55e0540b73e7e04319df1987aedfa77802169a83ef655347668c1c  # machine name (hub)
+sha256:9a1dc7e463d830400cc868836ba2d89404053e9df8375178c46bf3f14059501b  # machine name (basebox)
+sha256:a3575eb0ede869004351c8043792c11115e71c0f6bbabd654eada3e481c2fe44  # machine name (basebox2)
+sha256:6a6203f891eab5524216afb7c6c038707b35a8dcbc03901911dc0c975572584d  # machine name (buildhost1)
+sha256:391930e122e67020d1ff7c80706c00319dcd54b7dce0730dfc889e9750dbc8da  # machine name (buildhost2)
+sha256:65e7da23460c6ad7058cbea931e3a9d18cdbb77779eddfa505a26a251c8b7544  # machine name (buildhost3)
+sha256:7b8b41af628fbf0b18b7d1ac2a021e22323bb8a32922870fe8654797c9d0a843  # machine name (tablet)
+sha256:424cee0cc24e559ee037cec5b0053d57c77d4533304fd81a69c6660db65dd974  # machine name
+sha256:96a739c1cb218a1f7db11cfbb6215fbd5da67172894e2a4c0319de028795d8dc  # user name
+sha256:fcf10c4f149d47655111bdc09109fbf8f571e4d29e5868d1a50b0459923ab78d  # home directory
+sha256:a07bc06707add788f88b70b1b4245471af9784b01ac2ac9220136ae7ffb9c877  # client project
+sha256:93dfef87c8ec4362a2617bc8bc85ef630277e1d5d79a829ff99bcf0f3018893d  # client project
+sha256:48c678e98cb99e41b62cae31dc03ff52855a6298a8fbe8b4b50ae2b943d9f7e4  # client project
+sha256:478af3c1628116f3c5b65879e6bc6b79121ed7ea73498a77dfa490af98ce67fc  # private repository
+sha256:689d018c0fb370c091d483530e903a607b3a75093ebd0cb34b8c77bac5b7f877  # private name
+sha256:6684dca59980ba0c64a018a1bd57d0e9da67bad79917f3d8d15d8f6961be8bcb  # private name
+sha256:8c0bc80a77feffe8a87105df20176907a9ccaeb4332d2b4768c9971c444a0f53  # private name
+sha256:7231d3ceecc5b00b5e3a425efcfb27e55c5523a4ba894565f835fb17d50f5a66  # private name
+sha256:6ed9c8574e72e40ae75e5855bd7eca7eee80c21426e2842030906d6f65de9a71  # private name
+sha256:4e9c5ab40943d0241922aea8aa2ba1038fef5c7401c7a4c30776a09b6dabaa9d  # private name
+sha256:5fd4ef4acd2d2219599632ce9f5aa59f758f179a468bc3f9b4fb1c58415a1f85  # private name
+sha256:56e29b41dc2c0b1c28b887f3c8d1c88f893601c414f0ce76282aa31808d427d8  # private name
+sha256:005384673d424afaf10f69796f5402201ce04a86f8aec5d595d16122cf8e3d4b  # private name
+sha256:a998c51e3738e4557c8ca3b82a00d55bf7ca2bb700f796db828e6dc643425e59  # private name
+sha256:6177321eac992341d1ad0823a07e76bfc4ee6909db120e377ea303fdc216756c  # private name
+sha256:45a2cbec4668ba00736cd7a7cb982fa37487cf2c1a9d106d57d06ffee270782f  # private name
+sha256:b33f32bffec1a2e241d1a91f00c898d331e0380444391e08e3014ecfa7f436fb  # private name
+sha256:be976478aecd09de3aada4af09698bd2e3c6c6fa81483ac2d9b3ed4c7d98e51e  # private name
+sha256:2f34ad56e474acdb636f65d33d350eb61b159ccf737ec98e8f21af8b3a5adaa9  # private name
+sha256:ffb90f61e051088b24ec9dc95b11efa4c0e5d65b555067e8aaa2716186b83122  # private name
+sha256:5f7b3f4a9ebf5749968e2b684af22661536e31a556a4e388982238cde66be72b  # private name
+sha256:34b4168917c5654682600c4f1fba987115cc329f3a1baf1aa3852cdc8432c0b1  # private name
+sha256:6c198163fc89fedb84fbf1abf31070c528b418ce8fae513cd930b156b7b00f65  # private name
+sha256:831d38bff17e96879c601432ec44d1a1bac53aec470e652b68af8d6fc0f6ca77  # private name
+sha256:52a0db1dfdf47e949d21161caab497ef7c1fbb909d79d6b0f678a3ee69e5458d  # private name
+sha256:387a159eb1fcad434090016de0fe7a64f2598312a70b329dfd60f14be45ce088  # private name
+sha256:1e79f6794931ef59a7825ea40e5b00346d48e7b6a9ada0904a3b9738b2baca92  # private name
+sha256:920d6a474bf8a987795fc8adef4bd681ad2ac1c8b335138a0f69c59f0e51afe5  # private name
+sha256:bdd8566773990067c59d3d9315ba85e8e22e06cdb797194d04c3dd4e38ded03a  # private name
+sha256:cd533242d1d4e398d9986b64c96feeca9e03fd0b900b4eaac5ed510c27ef1d4a  # private name
+sha256:df159449891f9a8e337d969c07dda9555463834c9366db2e7f843f99e77ff0bd  # private name
+sha256:7f71231e47a0155c233dd62c2445e4d1dce0d51c832005d05f2b3a6714c85a39  # private name
+sha256:f4fb128af838ae5d6b6d17d10ad54da3d8c807693165089ada123b612b3e4da1  # private name
+sha256:32734c43b3ad13608918a339f66c66770a96fed178f8e4fc87437379a6d7e7d1  # private name
+sha256:4d1ed299df19db7ff48ec86e5cabe4bbc024d0bb775df6acedf3c0c7da700be6  # private name
+sha256:cbc1da334d9dfff2a5234ac55070474d6f04d7c193bd36207291c02db8e77992  # private name
+sha256:3737cadc60855a7a8d47b33ea922bd7c4ea1c396a04a18093ffad5ed5942a876  # private name
+sha256:cfdd4a872eabc5c3a38edea82b4f49327b65cc80663619aa712fa27d4b267256  # private name
+sha256:81885916761cd9b262344940f7a870a8e1869fda11cf7606fa9276ef3f05d076  # private name
+sha256:636bff21181fe9f002e3e65e66657ceaedc0a3b4b8a86443d9ee4836c26bc493  # private name
+sha256:785a5bc42df4a0f61498cd65d40ec11aae29bd63c53233facf43db5cba06a626  # private name
+sha256:30734f17c90086506e79e287ef2f52220e12778fe47967900fa984f29a0b41ac  # private name
+sha256:739e72f2db16302b3d58893083364d942bd22727938b316be2ae6c5a12b342fc  # private name
+sha256:0ea0c0d029bc281ad2a5e118581f9fa415cee4abda48cea553b18db44b3661bb  # private name
+sha256:8684fc9c41edfe72b279cb3b8a28920be782876bbb72eef20e38ac913b42a120  # private name
+sha256:cd5bf980afeee8012725c9b179c4ef537af9a5d55028feecc3709423d13b2a16  # private name
+sha256:77638bccd5b7b2966549250cbe16560f119c1cce5f9704cd4baa460e21704eb3  # private name
+sha256:3c205d8fc749f72977b9331e3179773c315bb1f4860c366de2abe9ec9337730b  # private name
+sha256:b8391c614a0c3eeeb65576e59b413436644fef1b6a55f0c8ac96270cf5bfed2c  # private name
+sha256:d30c129a9fd5d36f098de00711066f9566aa1922e7296e3bab783d74edb61a64  # private name
+sha256:a6355dd389cfe6e6b94e5ddba60c3745f48f35ad6b4155b85650ae453657ced4  # private name
+sha256:1a337909a605e53d32deb4c9afc7c95fd8a34956b2177c5da5da9c08b42da72d  # private name
+sha256:60c8d7472e20ccd11da006e4993e574efaed7bb64221599a2a268d24f9abe80c  # private name
+sha256:d40a528111115bafd7f0f57fde33c3de42b6d97259faad8f83252ce8b7f0b5ab  # private name
+sha256:a4b837a281a3006a6aadbc8d05747cfd717a7cc78b61ea44652dad01cbf68dee  # private name
+sha256:b7bfc36dfc878fd50676a5d921e261dd951f2174451de281bc9e067309133133  # private name
+sha256:70df1e67384b429c9a7a8d9006fc19e17ef97945a9850e805220e4fc1a335c26  # private name
+sha256:c2aa86b74008d8ca1646eb90d7b50337bdcc55522677af7a08014e06f7f3e572  # private name
+sha256:541fe11028ba73debe77d15c2fb9cd9f0e4c58adbc872879480e595033bd416a  # private name
+sha256:a406d9809ce3e3912a984db960d88be30b9cca5feaf8fac1508cf56f083d006a  # private name
+sha256:98bafb520aecbadcda221b02fba614109528d82fd7f2715ef72e7f8e5ba7e691  # private name
+sha256:ed572a66f3bc90e99f9ef6394f6a1a3525ce6d3478b6778b1066f3ca9d1fc021  # private name
+sha256:93053a89b063e89c68d7c64b68de4120eff9ee9382b29629eb52503724d57827  # private name
+sha256:8d27b0149d646f6d6b8a0bec7148cc29e25a27ab58f14453102a746ebce91513  # private name
+sha256:a306b92bcb226f06c974c2185de06b7f04f4bb2133475de6376c7362a8b6211c  # private name
+sha256:9cf07d1fdf80851aae11096278817bd41915f3e094765b8273c081c233b9095b  # private name
+sha256:2147f9e0010abd860ba1a09d67d15be87769fb28e5561bfddc52e7b278535737  # private name
+sha256:9e9b876d1e8a2283be1733b9f0dc62468b97acc4775bd515276806e0fee945fb  # private name
+sha256:b28df20c966b5a3472f1f1f79e2603c8924adfb2b43a14707ecda15c7860e8fb  # private name
+sha256:68faa4924f5bddf144645965c03b852c5152572a903995e5ef17b9bc1e447bb6  # private name

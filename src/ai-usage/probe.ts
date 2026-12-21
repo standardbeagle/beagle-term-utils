@@ -1,0 +1,475 @@
+// ai-usage's per-host probe. It is piped over ssh to `node --input-type=module-typescript -` on every fleet host, so it
+// imports node builtins only. It reads that host's sign-ins (its WSL home and the Windows profiles beside it), asks
+// each vendor's own usage endpoint how much of each window is used, and prints JSON on stdout.
+//
+// Tokens never leave the host: the probe uses them where they are and prints only account ids, emails, plans and
+// percentages. It never refreshes a token. Refresh tokens rotate, so a refresh here would sign out the CLI that owns
+// the login; an expired access token is reported as "unknown until <tool> next refreshes it".
+
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { hostname, homedir } from "node:os";
+import { join } from "node:path";
+
+export type Tool = "claude" | "codex" | "agy" | "opencode";
+
+export interface UsageWindow {
+  readonly name: string;
+  /** Percent of the window used, 0..100. */
+  readonly usedPct?: number;
+  /** Epoch ms. */
+  readonly resetsAt?: number;
+  /** A balance or count left, already formatted ("$12.40"). */
+  readonly remaining?: string;
+  readonly note?: string;
+}
+
+export interface Account {
+  readonly tool: Tool;
+  /** Stable and not secret: the vendor's account id, or a short hash of an API key. Equal ids are one account. */
+  readonly id: string;
+  readonly label: string;
+  readonly plan?: string;
+  /** Where on the host the sign-in lives ("wsl", "win", "cliproxy", "opencode"). */
+  readonly where: string;
+  readonly windows: readonly UsageWindow[];
+  readonly error?: string;
+}
+
+export interface ProbeResult {
+  readonly machineId: string;
+  readonly hostname: string;
+  readonly accounts: readonly Account[];
+}
+
+type J = Readonly<Record<string, unknown>>;
+
+const TIMEOUT_MS = 20_000;
+
+function isJ(v: unknown): v is J {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+function o(v: J | undefined, k: string): J | undefined {
+  const x = v?.[k];
+  return isJ(x) ? x : undefined;
+}
+function s(v: J | undefined, k: string): string | undefined {
+  const x = v?.[k];
+  return typeof x === "string" && x !== "" ? x : undefined;
+}
+function n(v: J | undefined, k: string): number | undefined {
+  const x = v?.[k];
+  if (typeof x === "number" && Number.isFinite(x)) return x;
+  if (typeof x === "string" && x.trim() !== "" && Number.isFinite(Number(x))) return Number(x);
+  return undefined;
+}
+function list(v: J | undefined, k: string): J[] {
+  const x = v?.[k];
+  return Array.isArray(x) ? x.filter(isJ) : [];
+}
+function readJson(path: string): J | undefined {
+  try {
+    const v: unknown = JSON.parse(readFileSync(path, "utf8"));
+    return isJ(v) ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+function epochMs(v: string | number | undefined): number | undefined {
+  if (v === undefined) return undefined;
+  if (typeof v === "number") return v < 1e12 ? v * 1000 : v;
+  const t = Date.parse(v);
+  return Number.isNaN(t) ? undefined : t;
+}
+function fingerprint(secret: string): string {
+  return createHash("sha256").update(secret).digest("hex").slice(0, 12);
+}
+/** The claims of a JWT, unverified: only used to name the account and see when the token ends. */
+function jwtClaims(token: string | undefined): J | undefined {
+  const part = token?.split(".")[1];
+  if (part === undefined) return undefined;
+  try {
+    const v: unknown = JSON.parse(Buffer.from(part, "base64url").toString("utf8"));
+    return isJ(v) ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+function opt<K extends string, V>(key: K, v: V | undefined): Partial<Record<K, V>> {
+  return v === undefined ? {} : ({ [key]: v } as Record<K, V>);
+}
+
+class HttpError extends Error {
+  readonly status: number;
+  constructor(status: number, body: string) {
+    super(`HTTP ${String(status)}${body === "" ? "" : `: ${body.slice(0, 120)}`}`);
+    this.status = status;
+  }
+}
+
+async function http(url: string, headers: Record<string, string>, body?: unknown): Promise<J> {
+  const res = await fetch(url, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { "User-Agent": "fleet-views-ai-usage", ...headers, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  const text = await res.text();
+  if (!res.ok) throw new HttpError(res.status, text.replace(/\s+/g, " ").trim());
+  const v: unknown = JSON.parse(text);
+  if (!isJ(v)) throw new Error("the usage answer is not a JSON object");
+  return v;
+}
+
+function errText(e: unknown): string {
+  if (e instanceof HttpError && (e.status === 401 || e.status === 403)) return `${e.message} (sign-in rejected)`;
+  return e instanceof Error ? e.message : String(e);
+}
+
+const expired = (tool: string, atMs: number | undefined): string | undefined =>
+  atMs !== undefined && atMs < Date.now()
+    ? `access token expired ${new Date(atMs).toISOString().slice(0, 16)}Z; usage unknown until ${tool} next refreshes it`
+    : undefined;
+
+// ── Claude ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+const CLAUDE_WINDOWS: Readonly<Record<string, string>> = {
+  five_hour: "5h",
+  seven_day: "week",
+  seven_day_opus: "week · Opus",
+  seven_day_sonnet: "week · Sonnet",
+};
+
+export function claudeWindows(usage: J): UsageWindow[] {
+  const out: UsageWindow[] = [];
+  for (const [key, v] of Object.entries(usage)) {
+    if (!isJ(v)) continue;
+    const used = n(v, "utilization");
+    if (used === undefined) continue;
+    const locked = s(v, "locked_reason");
+    out.push({
+      name: CLAUDE_WINDOWS[key] ?? key.replace(/_/g, " "),
+      usedPct: used,
+      ...opt("resetsAt", epochMs(s(v, "resets_at"))),
+      ...opt("note", locked === undefined ? undefined : `locked: ${locked}`),
+    });
+  }
+  return out;
+}
+
+async function claude(home: string, where: string): Promise<Account | undefined> {
+  const creds = o(readJson(join(home, ".claude", ".credentials.json")), "claudeAiOauth");
+  const token = s(creds, "accessToken");
+  if (token === undefined) return undefined;
+  const acct = o(readJson(join(home, ".claude.json")), "oauthAccount");
+  const id = s(acct, "accountUuid") ?? s(creds, "accountUuid") ?? fingerprint(token);
+  // "default_claude_max_20x" under subscriptionType "max": the plan is "max 20x".
+  const tier = s(creds, "rateLimitTier")?.replace(/^default_claude_(max_)?/, "").replace(/_/g, " ");
+  const base = {
+    tool: "claude" as const,
+    id: `claude:${id}`,
+    label: s(acct, "emailAddress") ?? id.slice(0, 8),
+    ...opt("plan", [s(creds, "subscriptionType"), tier].filter((x) => x !== undefined).join(" ") || undefined),
+    where,
+  };
+  const stale = expired("Claude Code", n(creds, "expiresAt"));
+  if (stale !== undefined) return { ...base, windows: [], error: stale };
+  try {
+    const usage = await http("https://api.anthropic.com/api/oauth/usage", {
+      Authorization: `Bearer ${token}`,
+      "anthropic-beta": "oauth-2025-04-20",
+    });
+    return { ...base, windows: claudeWindows(usage) };
+  } catch (e) {
+    return { ...base, windows: [], error: errText(e) };
+  }
+}
+
+// ── Codex / ChatGPT ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+function windowName(seconds: number | undefined): string {
+  if (seconds === undefined) return "window";
+  if (seconds % 604_800 === 0) return seconds === 604_800 ? "week" : `${String(seconds / 604_800)}w`;
+  if (seconds % 86_400 === 0) return `${String(seconds / 86_400)}d`;
+  return `${String(Math.round(seconds / 3600))}h`;
+}
+
+export function codexWindows(d: J): UsageWindow[] {
+  const out: UsageWindow[] = [];
+  const add = (prefix: string, rl: J | undefined): void => {
+    for (const key of ["primary_window", "secondary_window"]) {
+      const w = o(rl, key);
+      if (w === undefined) continue;
+      const name = windowName(n(w, "limit_window_seconds"));
+      out.push({
+        name: prefix === "" ? name : `${name} · ${prefix}`,
+        ...opt("usedPct", n(w, "used_percent")),
+        ...opt("resetsAt", epochMs(n(w, "reset_at"))),
+        ...opt("note", rl?.["limit_reached"] === true ? "limit reached" : undefined),
+      });
+    }
+  };
+  add("", o(d, "rate_limit"));
+  for (const extra of list(d, "additional_rate_limits")) add(s(extra, "limit_name") ?? "extra", o(extra, "rate_limit"));
+  const models = o(d, "model_usage");
+  for (const [model, u] of Object.entries(models ?? {})) {
+    if (!isJ(u) || u["available"] !== false) continue;
+    out.push({ name: `model ${model}`, note: u["credits_would_enable"] === true ? "unavailable; credits would enable it" : "unavailable" });
+  }
+  return out;
+}
+
+interface CodexLogin {
+  readonly access: string;
+  readonly accountId?: string;
+  readonly idToken?: string;
+  readonly email?: string;
+  readonly plan?: string;
+  readonly expiresAt?: number;
+  readonly where: string;
+  readonly owner: string;
+}
+
+async function codexAccount(l: CodexLogin): Promise<Account> {
+  const claims = jwtClaims(l.idToken);
+  const auth = o(claims, "https://api.openai.com/auth");
+  const accountId = l.accountId ?? s(auth, "chatgpt_account_id") ?? fingerprint(l.access);
+  const base = {
+    tool: "codex" as const,
+    id: `codex:${accountId}`,
+    label: l.email ?? s(claims, "email") ?? accountId.slice(0, 8),
+    ...opt("plan", l.plan ?? s(auth, "chatgpt_plan_type")),
+    where: l.where,
+  };
+  const stale = expired(l.owner, l.expiresAt ?? epochMs(n(jwtClaims(l.access), "exp")));
+  if (stale !== undefined) return { ...base, windows: [], error: stale };
+  try {
+    const d = await http("https://chatgpt.com/backend-api/wham/usage", {
+      Authorization: `Bearer ${l.access}`,
+      "User-Agent": "codex-cli",
+      ...(l.accountId === undefined ? {} : { "ChatGPT-Account-Id": l.accountId }),
+    });
+    return { ...base, ...opt("plan", base.plan ?? s(d, "plan_type")), windows: codexWindows(d) };
+  } catch (e) {
+    return { ...base, windows: [], error: errText(e) };
+  }
+}
+
+function codexLogins(home: string, where: string): CodexLogin[] {
+  const out: CodexLogin[] = [];
+  const tokens = o(readJson(join(home, ".codex", "auth.json")), "tokens");
+  const access = s(tokens, "access_token");
+  if (access !== undefined) {
+    out.push({ access, ...opt("accountId", s(tokens, "account_id")), ...opt("idToken", s(tokens, "id_token")), where, owner: "codex" });
+  }
+  // CLIProxyAPI's ChatGPT logins, one file per account.
+  const dir = join(home, ".cli-proxy-api");
+  if (where === "wsl" && existsSync(dir)) {
+    for (const f of readdirSync(dir).filter((x) => x.startsWith("codex-") && x.endsWith(".json"))) {
+      const c = readJson(join(dir, f));
+      const tok = s(c, "access_token");
+      if (tok === undefined || c?.["disabled"] === true) continue;
+      out.push({
+        access: tok,
+        ...opt("accountId", s(c, "account_id")),
+        ...opt("idToken", s(c, "id_token")),
+        ...opt("email", s(c, "email")),
+        ...opt("plan", s(c, "plan_type")),
+        ...opt("expiresAt", epochMs(s(c, "expired"))),
+        where: "cliproxy",
+        owner: "CLIProxyAPI",
+      });
+    }
+  }
+  return out;
+}
+
+// ── agy (Antigravity) ───────────────────────────────────────────────────────────────────────────────────────────────
+
+export function agyWindows(models: J): UsageWindow[] {
+  // Models share quota pools; a pool is reported once per family, at its most-used model and soonest reset.
+  const pools = new Map<string, { left: number; resetsAt?: number }>();
+  for (const [id, m] of Object.entries(models)) {
+    if (!isJ(m)) continue;
+    const q = o(m, "quotaInfo");
+    const left = n(q, "remainingFraction");
+    const resetsAt = epochMs(s(q, "resetTime"));
+    if (left === undefined || resetsAt === undefined) continue;
+    const family = id.startsWith("claude") ? "Claude models" : id.startsWith("gemini") ? "Gemini models" : "other models";
+    const p = pools.get(family);
+    pools.set(family, {
+      left: Math.min(left, p?.left ?? 1),
+      resetsAt: Math.min(resetsAt, p?.resetsAt ?? Infinity),
+    });
+  }
+  return [...pools.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, p]) => ({ name, usedPct: Math.round((1 - p.left) * 1000) / 10, ...opt("resetsAt", p.resetsAt) }));
+}
+
+async function agy(home: string, where: string): Promise<Account | undefined> {
+  const file = readJson(join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"));
+  const tok = o(file, "token");
+  const access = s(tok, "access_token");
+  if (access === undefined) return undefined;
+  const email = s(file, "id_token_email");
+  const base = { tool: "agy" as const, id: `agy:${email ?? fingerprint(access)}`, label: email ?? "agy", where };
+  const stale = expired("agy", epochMs(s(tok, "expiry")));
+  if (stale !== undefined) return { ...base, windows: [], error: stale };
+  const h = { Authorization: `Bearer ${access}`, "User-Agent": "antigravity" };
+  try {
+    const load = await http("https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist", h, { metadata: { ideType: "ANTIGRAVITY" } });
+    const proj = load["cloudaicompanionProject"];
+    const project = typeof proj === "string" ? proj : isJ(proj) ? s(proj, "id") : undefined;
+    const d = await http("https://cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels", h, project === undefined ? {} : { project });
+    return {
+      ...base,
+      ...opt("plan", s(o(load, "paidTier"), "name") ?? s(o(load, "currentTier"), "name")),
+      windows: agyWindows(o(d, "models") ?? {}),
+    };
+  } catch (e) {
+    return { ...base, windows: [], error: errText(e) };
+  }
+}
+
+// ── opencode's subscriptions and balances ──────────────────────────────────────────────────────────────────
+
+const GO_SLOTS = ["opencode-go", "opencode-go-2", "opencode-go-3"];
+
+async function opencode(home: string): Promise<Account[]> {
+  const auth = readJson(join(home, ".local", "share", "opencode", "auth.json"));
+  if (auth === undefined) return [];
+  const key = (name: string): string | undefined => s(o(auth, name), "key");
+  const jobs: Promise<Account>[] = [];
+  const add = (label: string, secret: string, plan: string | undefined, f: () => Promise<UsageWindow[]>): void => {
+    const base = { tool: "opencode" as const, id: `opencode:${label}:${fingerprint(secret)}`, label, ...opt("plan", plan), where: "opencode" };
+    jobs.push(f().then(
+      (windows) => (windows.length > 0 ? { ...base, windows } : { ...base, windows, error: "no usage reported (no active plan?)" }),
+      (e: unknown) => ({ ...base, windows: [], error: errText(e) }),
+    ));
+  };
+
+  for (const slot of GO_SLOTS) {
+    const k = key(slot);
+    if (k === undefined) continue;
+    add(slot, k, "Go", async () => {
+      const usage = o(await http("https://opencode.ai/zen/go/v1/usage", { Authorization: `Bearer ${k}` }), "usage") ?? {};
+      return Object.entries(usage).filter((e): e is [string, J] => isJ(e[1])).map(([w, v]) => ({
+        name: w,
+        ...opt("usedPct", n(v, "percent")),
+        ...opt("resetsAt", epochMs(s(v, "resetsAt") ?? n(v, "resetsAt"))),
+        // At 100% the gateway keeps serving on overage billing (verified 2026-09-12).
+        ...opt("note", s(v, "status") === "rate-limited" ? "plan window spent; overage billing still serves" : undefined),
+      }));
+    });
+  }
+
+  const zaiKey = key("zai-coding-plan");
+  if (zaiKey !== undefined) {
+    add("zai-coding-plan", zaiKey, "GLM coding plan", async () => {
+      const r = await http("https://api.z.ai/api/monitor/usage/quota/limit", { Authorization: zaiKey, "Accept-Language": "en-US,en" });
+      // A refusal is HTTP 200 with success:false ("当前用户不存在coding plan": this user has no coding plan).
+      if (r["success"] === false) {
+        const msg = s(r, "msg") ?? "refused";
+        throw new Error(msg.includes("不存在coding plan") ? "no coding plan on this key (z.ai: 当前用户不存在coding plan)" : msg);
+      }
+      const d = o(r, "data");
+      return list(d, "limits").map((l) => ({
+        name: (s(l, "type") ?? "limit").toLowerCase().replace(/_/g, " "),
+        ...opt("usedPct", n(l, "percentage")),
+        ...opt("resetsAt", epochMs(n(l, "nextResetTime"))),
+      }));
+    });
+  }
+
+  const kimiKey = key("kimi-code-plan-global") ?? key("kimi-for-coding");
+  if (kimiKey !== undefined) {
+    add("kimi-for-coding", kimiKey, "Kimi coding plan", async () => {
+      const d = await http("https://api.kimi.com/coding/v1/usages", { Authorization: `Bearer ${kimiKey}` });
+      const out: UsageWindow[] = [];
+      const u = o(d, "usage");
+      const used = n(u, "used");
+      const limit = n(u, "limit");
+      if (used !== undefined && limit !== undefined && limit > 0) {
+        out.push({ name: "plan", usedPct: Math.round((100 * used) / limit), ...opt("resetsAt", epochMs(s(u, "resetTime"))) });
+      }
+      for (const [w, v] of Object.entries(o(d, "usages") ?? {})) {
+        if (!isJ(v)) continue;
+        out.push({
+          name: w.replace(/^limit_/, ""),
+          usedPct: Math.round(100 * (n(v, "used_ratio") ?? 0)),
+          ...opt("resetsAt", epochMs(s(v, "reset_time"))),
+        });
+      }
+      return out;
+    });
+  }
+
+  const balances: readonly [string, string][] = [
+    ["deepseek", "https://api.deepseek.com/user/balance"],
+    ["moonshotai", "https://api.moonshot.ai/v1/users/me/balance"],
+  ];
+  for (const [name, url] of balances) {
+    const k = key(name);
+    if (k === undefined) continue;
+    add(name, k, "pay as you go", async () => {
+      const d = await http(url, { Authorization: `Bearer ${k}` });
+      const bal = n(o(d, "data"), "available_balance") ?? n(list(d, "balance_infos")[0], "total_balance");
+      return bal === undefined ? [] : [{ name: "balance", remaining: `$${bal.toFixed(2)}` }];
+    });
+  }
+
+  // opencode's own ChatGPT sign-in is a Codex account like any other.
+  const oa = o(auth, "openai");
+  const access = s(oa, "access");
+  const results = await Promise.all(jobs);
+  if (access !== undefined) {
+    results.push(await codexAccount({
+      access,
+      ...opt("accountId", s(oa, "accountId")),
+      ...opt("expiresAt", n(oa, "expires")),
+      where: "opencode",
+      owner: "opencode",
+    }));
+  }
+  return results;
+}
+
+// ── the host ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** This host's homes: its own, and on WSL each Windows profile beside it. */
+function homes(): { readonly home: string; readonly where: string }[] {
+  const out = [{ home: homedir(), where: "wsl" }];
+  const users = "/mnt/c/Users";
+  try {
+    for (const u of readdirSync(users)) {
+      if (["Public", "Default", "Default User", "All Users", "desktop.ini"].includes(u)) continue;
+      out.push({ home: join(users, u), where: "win" });
+    }
+  } catch {
+    // not WSL, or C: not mounted
+  }
+  return out;
+}
+
+function machineId(): string {
+  try {
+    return readFileSync("/etc/machine-id", "utf8").trim();
+  } catch {
+    return hostname();
+  }
+}
+
+export async function probe(): Promise<ProbeResult> {
+  const jobs: Promise<Account | Account[] | undefined>[] = [];
+  for (const { home, where } of homes()) {
+    jobs.push(claude(home, where), agy(home, where), ...codexLogins(home, where).map(codexAccount));
+    if (where === "wsl") jobs.push(opencode(home));
+  }
+  const accounts = (await Promise.all(jobs)).flat().filter((a): a is Account => a !== undefined);
+  return { machineId: machineId(), hostname: hostname(), accounts };
+}
+
+if (process.argv[1] === "-" || process.env["AI_USAGE_PROBE_RUN"] === "1") {
+  process.stdout.write(`${JSON.stringify(await probe())}\n`);
+}

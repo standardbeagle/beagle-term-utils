@@ -1,0 +1,29 @@
+{
+  "name": "beagle-term-utils",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Command-line views for BeagleTerm: AI account usage (ai-usage), the fleet's task queue (fleet-queue), a per-repository journal (journal)",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/standardbeagle/beagle-term-utils.git"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint --flag unstable_native_nodejs_ts_config --max-warnings 0 .",
+    "test": "node --test --test-reporter=dot \"src/**/*.test.ts\"",
+    "check": "npm run typecheck && npm run lint && npm run test",
+    "lint:private": "bash tools/lint/check-private-names.sh"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "26.6.12",
+    "eslint": "10.17.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.76.0"
+  }
+}

@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# install.sh — install the beagle-term-utils commands on this host: `ai-usage`, `fleet-queue` and `journal`.
+#
+# Each command is a small wrapper in ~/.local/bin that runs the TypeScript in this checkout with node (>= 26 runs .ts
+# itself; there is no build step), so updating the checkout updates the commands. See README.md.
+#
+#   ./install.sh                     install or update the commands
+#   ./install.sh --machines <path>   the same, and point the config at your machines list (writes config.json once;
+#                                    an existing config is left alone unless you pass --force)
+#   ./install.sh --remove            remove the commands
+#   ./install.sh --prompt            opt in: show the current project's fleet queue in your bash and pwsh prompts
+#                                    ("q:2▶ 1⏳"; shell/). Adds one fenced line to ~/.bashrc and to the pwsh profile
+#                                    (if pwsh is here) that sources the snippet from this checkout
+#   ./install.sh --remove-prompt     take those lines out again
+#
+# BIN (default ~/.local/bin) chooses where the wrappers go.
+set -uo pipefail
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BIN="${BIN:-$HOME/.local/bin}"
+CMDS=(fleet-queue ai-usage journal)
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/beagle-term-utils"
+
+BEGIN_MARK='# BEGIN beagle-term-utils fleet-queue-prompt'
+END_MARK='# END beagle-term-utils fleet-queue-prompt'
+BASHRC="$HOME/.bashrc"
+PWSH_PROFILE="${XDG_CONFIG_HOME:-$HOME/.config}/powershell/Microsoft.PowerShell_profile.ps1"
+
+# Remove this script's fenced block from a file, keeping a .bak of the file as it was.
+strip_block() {
+  local f=$1
+  grep -qF "$BEGIN_MARK" "$f" 2>/dev/null || return 0
+  cp -p "$f" "$f.beagle-term-utils.bak" || return 1
+  sed -i "/^$BEGIN_MARK\$/,/^$END_MARK\$/d" "$f"
+}
+
+# Put the block at the end of a file (after whatever sets PS1 / prompt), replacing an older copy.
+add_block() {
+  local f=$1 line=$2
+  mkdir -p "$(dirname "$f")" && touch "$f" || return 1
+  strip_block "$f" || return 1
+  printf '%s\n%s\n%s\n' "$BEGIN_MARK" "$line" "$END_MARK" >> "$f"
+}
+
+prompt_install() {
+  local sh="$DIR/shell"
+  [ -f "$sh/fleet-queue-prompt.bash" ] && [ -f "$sh/fleet-queue-prompt.ps1" ] || { echo "✗ missing $sh/fleet-queue-prompt.*" >&2; return 1; }
+  command -v fleet-queue >/dev/null 2>&1 || [ -x "$BIN/fleet-queue" ] \
+    || echo "! fleet-queue is not installed yet: run ./install.sh too (the hook shows nothing until then)" >&2
+  add_block "$BASHRC" "[ -r $(printf %q "$sh/fleet-queue-prompt.bash") ] && . $(printf %q "$sh/fleet-queue-prompt.bash")" || return 1
+  echo "✓ $BASHRC sources fleet-queue-prompt.bash (new shells)"
+  if command -v pwsh >/dev/null 2>&1; then
+    local ps1="$sh/fleet-queue-prompt.ps1"
+    add_block "$PWSH_PROFILE" "if (Test-Path -LiteralPath '${ps1//\'/\'\'}') { . '${ps1//\'/\'\'}' }" || return 1
+    echo "✓ $PWSH_PROFILE dot-sources fleet-queue-prompt.ps1 (new pwsh sessions)"
+  else
+    echo "· no pwsh here: bash only"
+  fi
+}
+
+prompt_remove() {
+  strip_block "$BASHRC" && strip_block "$PWSH_PROFILE" || return 1
+  echo "✓ the fleet-queue prompt hook is out of $BASHRC and $PWSH_PROFILE"
+}
+
+machines="" force=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --remove) for c in "${CMDS[@]}"; do rm -f "$BIN/$c"; done; echo "✓ removed ${CMDS[*]} from $BIN"; exit 0 ;;
+    --prompt) prompt_install; exit $? ;;
+    --remove-prompt) prompt_remove; exit $? ;;
+    --machines) [ $# -ge 2 ] || { echo "--machines needs a path" >&2; exit 2; }; machines=$2; shift ;;
+    --force) force=1 ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    *) echo "unknown arg: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+major=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)
+[ "$major" -ge 26 ] || { echo "✗ node $(node --version 2>/dev/null || echo none) here; these commands need node >= 26" >&2; exit 1; }
+
+if [ -n "$machines" ]; then
+  cfg="$CONFIG_DIR/config.json"
+  if [ -e "$cfg" ] && [ "$force" != 1 ]; then
+    echo "· $cfg exists; left alone (--force replaces it)"
+  else
+    mkdir -p "$CONFIG_DIR" || exit 1
+    node -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({ machines: process.argv[2] }, null, 2) + "\n")' "$cfg" "$machines" || exit 1
+    echo "✓ $cfg: machines list $machines"
+  fi
+fi
+
+mkdir -p "$BIN"
+for c in "${CMDS[@]}"; do
+  src="$DIR/src/$c/main.ts"
+  [ -f "$src" ] || { echo "✗ missing $src" >&2; exit 1; }
+  tmp=$(mktemp "$BIN/.$c.XXXXXX")
+  # NODE_COMPILE_CACHE: node keeps the type-stripped modules and skips its TypeScript stripper, which halves the
+  # start (~70 → ~32 ms), which is what `fleet-queue --prompt` costs a shell prompt.
+  printf '#!/usr/bin/env bash\n# beagle-term-utils install.sh: %s from %s\nexport NODE_COMPILE_CACHE="${NODE_COMPILE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/fleet-views/node-compile-cache}"\nexec node %q "$@"\n' "$c" "$DIR" "$src" > "$tmp"
+  chmod 0755 "$tmp" && mv -f "$tmp" "$BIN/$c"
+  "$BIN/$c" --help >/dev/null || { echo "✗ $c does not start" >&2; exit 1; }
+done
+echo "✓ installed ${CMDS[*]} in $BIN (run one in a BeagleTerm terminal; --watch keeps its panel live)"

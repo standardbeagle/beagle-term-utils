@@ -1,0 +1,277 @@
+# beagle-term-utils
+
+Command-line views for [BeagleTerm](https://github.com/standardbeagle/beagle-term). Each one is a command: run it in a
+BeagleTerm terminal and it prints the view, and also shows it as a live panel above that terminal, a line pinned above
+it, or an item in BeagleTerm's status bar. Outside BeagleTerm they print text.
+
+| command | shows | from |
+|---|---|---|
+| `fleet-queue` | the fleet's work grouped by agent and task: what is running, waiting (queue position, wait time) or stalled, and where | `beaglectl fleet top --json` and `beaglectl activity list --json` |
+| `ai-usage` | what is left on every AI account the fleet is signed in to (Claude, Codex/ChatGPT, agy, opencode), each account once, with the hosts that use it | each machines-list host's own sign-ins, read by `src/ai-usage/probe.ts` on that host |
+| `journal view` | this repository's running journal: the latest updates, every turn (a user message and what came of it) to jump to, each turn's message, summary and updates | `~/journal/<repo>/entries.jsonl`, which `journal add/summary/update` and the `journal hook` UserPromptSubmit hook write |
+
+`ai-usage` works anywhere you have AI command-line tools signed in. `fleet-queue` needs a BeagleTerm with the fleet
+scheduler (`beaglectl fleet top`). `journal` needs nothing but node.
+
+## Install
+
+You need node 26 or later (it runs the TypeScript directly, so there is no build step), `bash`, and, for reading other
+machines, `ssh` that logs in without a prompt (keys or an agent).
+
+```sh
+git clone https://github.com/standardbeagle/beagle-term-utils.git
+cd beagle-term-utils
+./install.sh             # wrappers in ~/.local/bin: ai-usage, fleet-queue, journal
+```
+
+`./install.sh --remove` takes them out again. `BIN=/somewhere ./install.sh` puts the wrappers elsewhere. To pin a
+version, check out a release tag before running `install.sh`; the wrappers run whatever the checkout holds.
+
+## Config
+
+Nothing about your machines is in the code. Two files hold it, both optional:
+
+- `~/.config/beagle-term-utils/config.json` (or `$BEAGLE_TERM_UTILS_CONFIG`; `$XDG_CONFIG_HOME` is honoured):
+
+  ```json
+  { "machines": "~/fleet/machines.txt" }
+  ```
+
+  `machines` is the path of your machines list. `~` and paths relative to the config file work. Without it the list is
+  `machines.txt` beside the config file. `./install.sh --machines <path>` writes this file for you.
+
+- the machines list, one machine per line: a label, the ssh target, and an optional kind. `#` starts a comment.
+
+  ```
+  # label    ssh target          kind
+  laptop     me@laptop.local
+  runner1    runner1
+  winbox     winbox              win
+  ```
+
+  `ai-usage` reads every row over ssh. `fleet-queue` uses a row's target to reach a machine it names. With no list
+  (or an empty one), `ai-usage` reads only this host.
+
+Environment overrides: `FLEET_VIEWS_MACHINES` (the list's path, ahead of the config), `FLEET_VIEWS_BEAGLECTL` (the
+`beaglectl` to call), `SESSION_JOURNAL_DIR` (where `journal` keeps its files). The views keep their caches in
+`~/.cache/fleet-views/` and their alert state in `~/.local/state/fleet-views/`.
+
+`beaglectl fleet top` shows the same allocations arranged by machine and queue. `fleet-queue` arranges them by the agent
+and task that asked for them.
+
+Every command takes the same flags:
+
+```
+<cmd>              print; inside BeagleTerm also show the panel (a snapshot, marked as one)
+<cmd> --watch [s]  keep it up to date (fleet-queue every 15 s, ai-usage every 300 s by default)
+<cmd> --json       the model as JSON, for scripts and agents
+<cmd> --no-panel   text only
+<cmd> --pin        one line pinned above the terminal instead of the panel
+<cmd> --status     the same line in BeagleTerm's status bar, kept up to date (watches; --watch [s] sets how often)
+<cmd> --open       the full view at once from the latest reading, then live until you close it (the status click)
+fleet-queue --prompt [dir]   the queue of the project dir is in, for a shell prompt ("q:2▶ 1⏳")
+```
+
+## Watching
+
+With `--watch` in BeagleTerm the panel is the view, and the terminal keeps a single line, updated in place:
+
+```
+fleet-queue · 12 running · 3 waiting · 3 stalled · updated 11:20 · next in 15s · r refresh · q quit
+```
+
+`r` refreshes now; `q` or Ctrl-C stops. With `--no-panel`, or outside BeagleTerm, the terminal shows the full text
+instead, redrawn on each refresh.
+
+The panel's page is sent once and never changes; each refresh sends only its contents (`src/lib/page.ts`). It is
+re-sent when what it shows changed, when you press `r`, and every 5 minutes as a heartbeat. The page keeps its
+relative times ("waited 3m", "resets in 7h") current with its own clock, and says how live it is:
+
+- `● live`: the watcher is running;
+- `↻ refreshing…`: a refresh has taken more than 1.5 s (ai-usage's probes do), so the data shown is the previous one;
+- `■ stopped 11:24`: you stopped watching; the panel keeps the last view, greyed out;
+- `■ not live`: no heartbeat came, so the watcher died without saying so;
+- `snapshot of 11:20`: a run without `--watch`.
+
+## The pinned line
+
+`--pin` puts the view in one line pinned above the terminal (BeagleTerm's pinned note, the strip `beaglectl surface
+pin` makes, folded to one line and never scrolled away), for the planning glance without a panel taking room:
+
+```
+claude alice 47% wk · team 0% wk (resets 7h) │ codex 62% │ agy 95% · 11:20
+fleet 12 running · 3 waiting · 1 stalled · stalled: lint-t1 on box2 · oldest wait 25m · 11:20
+```
+
+ai-usage names per tool the account with the most left and any under 10%, with its reset; a tool with one account
+needs no name. With `--watch` the line follows the data like the panel does; stopping marks it `■ stopped 11:24`,
+and a run without `--watch` says `snapshot`. A pinned line stays after its terminal exits, until you dismiss it.
+
+## In the status bar
+
+`--status` keeps the same one line as `--pin` in BeagleTerm's status bar instead (`beaglectl status set`). It watches
+(a status item belongs to the terminal process that set it and goes when that process exits, so a one-shot would
+vanish at once); `--watch <s>` sets how often:
+
+```
+ai-usage --status              # every 300 s
+fleet-queue --status --watch 30
+```
+
+- the item's text is the pinned line as plain text, with the time it was read;
+- its tone follows the view's alert threshold: `warn` for a task stalled `--alert` minutes or an account under
+  `--alert` percent, `bad` for an account used up, `warn` when the refresh could not read everything, else `ok`;
+- its tooltip (`--title`) has a few more lines: the headline, what stalls or runs low, busy machines or hosts not read;
+- clicking it opens the full view (`fleet-queue --open`, `ai-usage --open`) in a new terminal.
+
+`--open` is the view as a click wants it: the panel shows at once, from the view's latest reading
+(`~/.cache/fleet-views/<view>.latest.json`, which every collection writes, so the `--status` watcher keeps it a few
+minutes old at most), marked as refreshing; the fresh reading replaces it when it lands, and it keeps watching until
+you close the panel (or press `q`), which ends the terminal too. It raises no notices: the `--status` watcher does.
+The click used to run the bare snapshot, which showed nothing until it had read every host itself (3-20 s, up to a
+minute for a slow host) and then exited, and BeagleTerm drops a panel when the terminal that posted it exits.
+
+Stopping the watcher (`q`, Ctrl-C, SIGTERM) clears the item. Where `beaglectl` has no `status set` yet (an older
+BeagleTerm: its `status` verb is the terminal's cwd/git status), the view says so once and pins the line above the
+terminal instead, as `--pin` does. `--status` and `--pin` together is refused.
+
+## In your shell prompt
+
+`fleet-queue --prompt [dir]` prints the queue of the project `dir` (default: the current directory) belongs to, in a
+few characters, and nothing when the project has no queued or running work:
+
+```
+q:2▶ 1⏳ 1⚠      2 running, 1 waiting, 1 stalled
+q:?             the cache is stale (over 3 minutes old); it had work for this project
+```
+
+The project is read from `.git` without running git: origin's repository name (`beagle-term`), the checkout's
+directory name (`myapp-private`) and, in a worktree, the main checkout's. A task counts when its repository or
+its agent's project is one of them. It never asks BeagleTerm and never waits on the network: every fleet-queue run
+(any mode) writes `~/.cache/fleet-views/queue.json` after a good read of `fleet top`, and `--prompt` reads that. When
+the cache is over a minute old, `--prompt` also starts one detached `fleet-queue --refresh-cache` in the background;
+`~/.cache/fleet-views/queue.refresh.lock` keeps that to once a minute however many prompts are drawn
+(`FLEET_QUEUE_PROMPT_REFRESH=0` turns it off). A stale cache never shows its numbers as current.
+
+It costs one node start, ~30 ms with the compile cache the installed wrapper turns on (`NODE_COMPILE_CACHE`; without
+it node loads its TypeScript stripper and takes ~70 ms). The shell hooks run it only when something changed:
+
+- `shell/fleet-queue-prompt.bash`: a `PROMPT_COMMAND` hook that reruns it when `$PWD` changed, the cache file's
+  mtime changed, or 30 s passed (`FLEET_QUEUE_PROMPT_EVERY`), and puts `$FLEET_QUEUE_PROMPT` dimmed in front of `PS1`
+  (`FLEET_QUEUE_PROMPT_PS1=0` leaves PS1 alone for you to place it);
+- `shell/fleet-queue-prompt.ps1`: the same for pwsh, wrapping your existing `prompt` function (the segment is also in
+  `$global:FleetQueuePrompt`).
+
+They are opt-in. To turn them on for new shells on this host:
+
+```
+./install.sh --prompt          # a fenced line in ~/.bashrc and the pwsh profile sourcing the snippets
+./install.sh --remove-prompt   # take it out again (a .beagle-term-utils.bak of each file is kept)
+```
+
+or source the snippet yourself, after whatever else sets your prompt.
+
+## Filtering the panel
+
+The panel filters itself, with no round trip to the command: fleet-queue has only stalled / waiting / running, a
+machine and a tool; ai-usage has only under 10% left, a tool and a host. Click a section's heading to fold it. A
+refresh keeps the filters and folds: BeagleTerm reloads a frame only when its `html` changes, and each refresh sends
+the same page with new contents, so the page's own state stays (the frame's sandbox gives it no localStorage to keep
+it in, and needs none). Reloading the BeagleTerm window starts the page afresh.
+
+## Buttons
+
+While a view is watched, its panel's buttons act (a snapshot's or a stopped panel's hide, since nobody is listening):
+
+- **↻ Refresh**, on both: refresh now, as `r` does in the terminal;
+- fleet-queue **Go to terminal**: bring the agent's terminal forward (`beaglectl desktop focus`);
+- fleet-queue **Cancel…**: asks in the panel first ("Cancel web-gate on runner3? It is waiting; cancelling ends the
+  run.") and does nothing unless you confirm. It ends the task through `beaglectl fleet cancel`, the program inside a
+  run before its booking. BeagleTerm refuses a terminal another agent's allocation; since you confirmed it in the
+  window, a refused cancel of a tman run falls back to `tman kill <run> --reason "cancelled from fleet-queue by the
+  user"` on its machine;
+- ai-usage **↻** beside each host: read that host again now.
+
+The command hears the presses with `beaglectl surface wait` naming no surface: waiting on a surface by its id makes
+BeagleTerm file it as a question for the user, which a live panel is not. Closing the panel stops the posts; `p` in
+the terminal shows it again.
+
+## Alerts
+
+Watching inside BeagleTerm, the views raise BeagleTerm notices, so you do not have to watch the panel. They go to the
+Inbox (and the phone), filed under this host:
+
+- `fleet-queue`: a task stalled for 10 minutes (`--alert <minutes>`);
+- `ai-usage`: an account with under 10% left in its tightest window (`--alert <percent>`), again if it runs out, and
+  "back to N% left" once it resets.
+
+One notice per condition, never one per refresh: it is raised once, raised again only when it changes (low → used
+up), and withdrawn (or, for ai-usage, replaced by the reset) when it clears. A refresh that could not read the data
+(fleet top failing, a host not reached) leaves what is up alone. What is up is remembered in
+`~/.local/state/fleet-views/alerts-<view>-<terminal>.json`, so a restarted watcher in the same terminal does not
+raise it all again. `--no-alerts` turns them off.
+
+## How ai-usage reads accounts
+
+`collect.ts` pipes `probe.ts` over ssh to `node --input-type=module-typescript -` on every host, and runs it once on
+this host too. The probe reads that host's sign-ins:
+
+- the WSL home, and the Windows profiles under `/mnt/c/Users` (`~/.claude`, `~/.codex`, the agy token);
+- CLIProxyAPI's ChatGPT logins;
+- opencode's `auth.json`.
+
+It asks each vendor's own usage endpoint, the same ones the CLIs use. Tokens stay on their host.
+The probe prints only account ids, emails, plans and percentages. It never refreshes a token: refresh tokens rotate, so
+a refresh here would sign out the CLI that owns the login. An expired token shows as "usage unknown until <tool> next
+refreshes it".
+
+Equal account ids are one account. The best read of it is kept (no error, the most windows), along with any readable
+name another host had for it. "Left" is the tightest window: the one with the least left, then the soonest reset.
+
+## Developing
+
+Node ≥ 26 runs the `.ts` files directly (type stripping), so there is no build step. The code is held to:
+
+- `tsc --noEmit` with `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes` and `erasableSyntaxOnly` (only
+  syntax Node can strip);
+- typescript-eslint `strictTypeChecked` and `stylisticTypeChecked`, with no warnings allowed;
+- `node --test` over `src/**/*.test.ts`.
+
+```
+npm ci
+npm run check        # typecheck + lint + test
+```
+
+CI runs the same on every push and pull request (`.github/workflows/ci.yml`), plus `tools/lint/check-private-names.sh`,
+which fails on any name on its hashed list (machine names, private addresses, personal mailboxes): this repository is
+public, so examples use neutral names (`hub`, `box1`, `runner3`, `alice@example.com`).
+
+Layout: `src/lib` holds what both views share: the run loop and flags, `beaglectl` calls (`status.ts` for the status
+bar), HTML escaping and the page shell, JSON narrowing, and time formatting. Each view has `model.ts` (pure: input JSON
+to a model, unit-tested), `render.ts` (text and HTML) and `main.ts`. fleet-queue's `main.ts` only dispatches: `--prompt`
+loads `prompt.ts`, `cache.ts` and `project.ts` (node built-ins only), everything else `cli.ts`. `shell/` holds the
+prompt hooks; `src/fleet-queue/shell.test.ts` runs them in bash and pwsh.
+
+## journal
+
+`journal` keeps a running record per repository in `~/journal/<repo>/` (`$SESSION_JOURNAL_DIR` moves it): an
+append-only `entries.jsonl`, rendered after every write to `journal.md` and a self-contained `journal.html` (pick with
+`--format md|html|both`). A turn is one user message, the agent's summary of what came of it, and progress updates
+in between; each has a status (`working`, `done`, `needs-you`, `blocked`, `dropped`). Every worktree of a repository
+writes to the same journal.
+
+```
+journal add --message - <<<"$msg"      open a turn (the hook does this for every prompt when it is on)
+journal update "PR opened" --link URL  a progress note on the newest turn of this session
+journal summary "..." --status done    what came of it
+journal list | path | render
+journal hook                           UserPromptSubmit hook: records each message verbatim, never blocks a prompt
+journal view [--watch] [--pin|--status] the panel
+```
+
+An agent skill or your own hook can tell agents when and how to write it.
+
+
+## License
+
+MIT, see [LICENSE](LICENSE).

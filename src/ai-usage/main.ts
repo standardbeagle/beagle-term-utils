@@ -1,0 +1,49 @@
+#!/usr/bin/env node
+import { runView } from "../lib/view.ts";
+import { act } from "./act.ts";
+import { DEFAULT_LOW_PERCENT, usageAlerts } from "./alerts.ts";
+import { collect } from "./collect.ts";
+import { parseLatest } from "./model.ts";
+import { brief, pinSummary, renderBody, renderText, statusDetail, subText } from "./render.ts";
+
+const USAGE = `ai-usage — what is left on every AI account the fleet is signed in to (Claude, Codex/ChatGPT, agy, opencode)
+
+  ai-usage                print it; inside BeagleTerm also show it as a panel above this terminal
+  ai-usage --watch [s]    keep it up to date (default every 300 s; r refreshes now, q or Ctrl-C stops)
+  ai-usage --json         the model as JSON
+  ai-usage --no-panel     text only
+  ai-usage --pin          one line pinned above this terminal instead of the panel:
+                          "claude alice 47% wk · team 0% wk (resets 7h) │ codex 62% │ agy 95% · 11:20"
+  ai-usage --status       the same line in BeagleTerm's status bar, kept up to date (watches; [--watch s] sets how
+                          often), coloured by the low-account alert, cleared when it stops; clicking it opens
+                          ai-usage --open. Falls back to --pin where beaglectl has no \`status set\`
+  ai-usage --open         the full view at once from the last reading any ai-usage made (the --status watcher's),
+                          then refreshed and kept up to date until you close its panel (q stops it too)
+
+Watching in BeagleTerm, an account below 10% left raises a notice (Inbox, phone), once, again if it runs out,
+and it turns into "back to N% left" when the account resets: --alert <percent> changes the 10, --no-alerts turns
+them off.
+
+Each host in your machines list (README: Config) is read over ssh, with its own sign-ins, on that host: tokens
+never leave it and are never refreshed. An account signed in on several hosts is one row.`;
+
+process.exitCode = await runView(
+  {
+    name: "ai-usage",
+    title: "AI usage",
+    defaultIntervalS: 300,
+    usage: USAGE,
+    collect,
+    text: renderText,
+    body: renderBody,
+    sub: subText,
+    brief,
+    pin: pinSummary,
+    statusDetail,
+    unreadable: (m) => m.hostErrors.length > 0,
+    act,
+    alerts: { defaultThreshold: DEFAULT_LOW_PERCENT, read: usageAlerts },
+    latest: { parse: parseLatest },
+  },
+  process.argv.slice(2),
+);
