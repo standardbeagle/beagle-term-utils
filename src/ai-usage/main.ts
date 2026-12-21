@@ -7,6 +7,7 @@ import { DEFAULT_LOW_PERCENT, usageAlerts } from "./alerts.ts";
 import { collect } from "./collect.ts";
 import { parseLatest } from "./model.ts";
 import { brief, pinSummary, renderBody, renderText, statusDetail, subText } from "./render.ts";
+import { PANEL_CSS } from "./panel.ts";
 import { statusText, statusTone } from "./status-line.ts";
 import { statusTooltip } from "./tooltip.ts";
 import { statusRich } from "./status-rich.ts";
@@ -56,6 +57,7 @@ process.exitCode = argv[0] === "pace" ? await paceMain(argv.slice(1)) : argv[0] 
     collect,
     text: renderText,
     body: renderBody,
+    css: PANEL_CSS,
     sub: subText,
     brief,
     pin: pinSummary,

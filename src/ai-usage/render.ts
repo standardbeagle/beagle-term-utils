@@ -1,14 +1,11 @@
-import { actionButton } from "../lib/actions.ts";
-import { choose, filterBar, toggle, token } from "../lib/filter.ts";
 import { mdText } from "../lib/pin.ts";
-import { bar, html, type Html, inTime, pill, type Tone } from "../lib/html.ts";
-import { duration, until } from "../lib/time.ts";
-import { rateText } from "./burn.ts";
+import { type Html, type Tone } from "../lib/html.ts";
+import { until } from "../lib/time.ts";
 import { type AccountView, leftOf, TOOL_NAME, TOOL_ORDER, type UsageModel } from "./model.ts";
 import { paceReport, utcClock } from "./pace.ts";
 import type { Tool, UsageWindow } from "./probe.ts";
-import { readingTone } from "./status-line.ts";
-import { inRough, LEGEND, readingOf, type Reading, shortName, STATE_WORD, usedBar, usedLine, whenLine } from "./words.ts";
+import { renderPanel } from "./panel.ts";
+import { inRough, LEGEND, readingOf, type Reading, shortName, usedBar, usedLine, whenLine } from "./words.ts";
 
 export function toneOf(leftPct: number | undefined): Tone {
   if (leftPct === undefined) return "muted";
@@ -107,46 +104,8 @@ export function renderText(m: UsageModel, now: number): string {
   return lines.join("\n");
 }
 
-function windowCells(w: UsageWindow, now: number, expectedPct?: number): Html {
-  const left = leftOf(w);
-  return html`<tr class="win">
-<td class="muted">${w.name}</td>
-<td>${left === undefined ? (w.remaining ?? "") : html`${bar((100 - left) / 100, toneOf(left))} <b class="${toneOf(left)}">${String(Math.round(100 - left))}%</b> used${expectedPct === undefined ? "" : html` <span class="muted">· ${String(Math.round(expectedPct))}% expected by now</span>`}`}</td>
-<td class="num muted">${w.resetsAt === undefined ? "" : inTime(w.resetsAt, now, "resets ")}</td>
-<td class="wrap muted">${w.note ?? ""}</td>
-</tr>`;
-}
-
-/** "runner1 win" and "runner1" are one host to filter by. */
-function hostOf(place: string): string {
-  return token(place.split(" ")[0] ?? place);
-}
-
-/** Under this much left, an account counts as low for the "only low" filter (as for the alerts' default). */
+/** Under this much left an account counts as low (the panel's filter and the alerts' default). */
 const LOW = 10;
-
-/** A state's pill tone: the words decide it, as they decide the status item's dot. */
-function stateTone(r: Reading, now: number): Tone {
-  const t = readingTone(r, now);
-  if (t !== undefined) return t === "bad" ? "bad" : "warn";
-  return r.state === STATE_WORD.on || r.state === STATE_WORD.under ? "ok" : "muted";
-}
-
-function accountRows(a: AccountView, now: number): Html {
-  const r = readingOf(a, now);
-  const status = a.error !== undefined
-    ? pill("not read", "bad")
-    : r.state !== undefined ? pill(r.state, stateTone(r, now))
-    : pill(r.usedPct === undefined ? "balance" : `${String(Math.round(r.usedPct))}% used`, toneOf(a.leftPct));
-  const level = a.leftPct === undefined ? "unknown" : a.leftPct < LOW ? "low" : "ok";
-  const when = whenLine(r, now);
-  const rate = a.burn === undefined ? "" : `${rateText(a.burn)} over the last ${duration(a.burn.spanMs)}`;
-  const whenText = when === "" || a.error !== undefined ? "" : html` <span class="muted" title="${rate}">· ${when}</span>`;
-  return html`<tbody data-row data-f-host="${[...new Set(a.hosts.map(hostOf))].join(" ")}" data-f-level="${level}"><tr class="acct"><td colspan="4"><b>${a.label}</b> ${a.plan === undefined ? "" : html`<span class="muted">${a.plan}</span>`} ${status}${whenText}
-<span class="muted">· ${hostsText(a.hosts)}</span>
-${a.error === undefined ? "" : html`<div class="err">${a.error}</div>`}</td></tr>
-${a.windows.map((w) => windowCells(w, now, r.pace !== undefined && w.name === r.window ? r.expectedPct : undefined))}</tbody>`;
-}
 
 /** The panel header's subtitle. */
 export function subText(m: UsageModel): string {
@@ -163,42 +122,9 @@ export function brief(m: UsageModel): string {
   return parts.join(" · ");
 }
 
-function recheckButton(host: string): Html {
-  return actionButton("recheck", "↻", { host });
-}
-
-/** Every host read, each with a button that reads it again. */
-function hostStrip(m: UsageModel): Html {
-  return html`<div class="stats"><span class="muted">hosts:</span>${m.hosts.map((h) =>
-    html`<span class="stat${h.error === undefined ? "" : " bad"}" title="${h.error ?? "read"}">${h.host} ${recheckButton(h.host)}</span>`)}</div>`;
-}
-
-/** The panel's contents. */
+/** The panel's contents (panel.ts). */
 export function renderBody(m: UsageModel, now: number): Html {
-  const pick = pickText(m, now);
-  const best = TOOL_ORDER.filter((t) => t !== "claude").map((t) => {
-    const b = bestOf(m, t);
-    return b?.binding === undefined
-      ? ""
-      : html`<span class="stat">${TOOL_NAME[t]} <b class="${toneOf(b.leftPct)}">${String(Math.round(100 - (b.leftPct ?? 0)))}%</b> used · ${b.label} <span class="muted">${b.binding.name}</span></span>`;
-  });
-  const sections = TOOL_ORDER.map((tool) => {
-    const accts = m.accounts.filter((a) => a.tool === tool);
-    if (accts.length === 0) return "";
-    return html`<section data-key="${tool}" data-f-tool="${tool}"><h2 data-collapse>${TOOL_NAME[tool]}<span class="muted">${String(accts.length)} account${accts.length === 1 ? "" : "s"}</span></h2>
-<table>${accts.map((a) => accountRows(a, now))}</table></section>`;
-  });
-  const filters = m.accounts.length === 0 ? "" : filterBar([
-    toggle("level", "low", `only under ${String(LOW)}% left`),
-    choose("tool", "every tool", m.accounts.map((a) => a.tool)),
-    choose("host", "every host", [...m.accounts.flatMap((a) => a.hosts.map(hostOf)), ...m.hostErrors.map((e) => token(e.host))]),
-  ]);
-  return html`<div class="stats">${pick === undefined ? "" : html`<span class="stat">Claude · ${pick}</span>`}<span class="muted">least used:</span>${best}</div>
-${hostStrip(m)}
-${filters}
-${sections}
-${m.hostErrors.length === 0 ? "" : html`<section data-key="hosts-not-read"><h2 data-collapse>Hosts not read</h2><table>${m.hostErrors.map((e) => html`<tr data-row data-f-host="${token(e.host)}"><td>${e.host}</td><td class="wrap err">${e.error}</td><td>${recheckButton(e.host)}</td></tr>`)}</table></section>`}
-<footer>each host's own sign-ins, read on that host · expected by now: Claude paced to 5 of 7 days, Codex 7 of 7 · read ${utcClock(m.at)}</footer>`;
+  return renderPanel(m, now);
 }
 
 /** "alice@example.com" as "alice": the pinned line has room for a name, not an address. */

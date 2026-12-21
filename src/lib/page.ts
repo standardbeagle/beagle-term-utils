@@ -84,6 +84,11 @@ const SCRIPT = String.raw`
       row.hidden = !ok;
       if (ok) shown++;
     }
+    for (const h of body.querySelectorAll("[data-collapse]")) {
+      // A heading that collapses its section is a control: reachable by Tab, worked by Enter or Space.
+      h.tabIndex = 0;
+      h.setAttribute("role", "button");
+    }
     for (const sec of body.querySelectorAll("[data-key]")) {
       const rows = sec.querySelectorAll("[data-row]");
       sec.hidden = rows.length > 0 && [...rows].every((r) => r.hidden);
@@ -164,6 +169,13 @@ const SCRIPT = String.raw`
       applyView();
     }
   });
+  $("body").addEventListener("keydown", (e) => {
+    const t = e.target instanceof Element ? e.target : null;
+    if ((e.key === "Enter" || e.key === " ") && t && t.matches("[data-collapse]")) {
+      e.preventDefault();
+      t.click();
+    }
+  });
   $("body").addEventListener("change", (e) => {
     const t = e.target;
     if (t instanceof HTMLSelectElement && t.dataset.filter) {
@@ -193,8 +205,12 @@ const SCRIPT = String.raw`
       text = "● live · every " + duration((l.intervalS ?? 0) * 1000) + " · last change " + clock(l.changedAt, now);
       tone = "ok";
     }
-    el.textContent = text;
-    el.className = tone;
+    // Only the glyph carries the tone: a whole green line reads as decoration, and the words stay readable in muted.
+    const glyph = document.createElement("span");
+    glyph.className = "glyph " + tone;
+    glyph.textContent = /^[●■↻]/.test(text) ? text[0] : "";
+    el.replaceChildren(glyph, document.createTextNode(glyph.textContent ? text.slice(1).trimStart() : text));
+    el.className = tone === "bad" || tone === "warn" ? tone : "";
     document.body.classList.toggle("old", old);
     // Nobody listens to a snapshot's or a stopped watcher's buttons.
     document.body.classList.toggle("inert", l.mode !== "watch" || old);
@@ -226,9 +242,10 @@ const SCRIPT = String.raw`
 })();
 `;
 
-/** The fixed page of a view: header, live status, the contents slot, and the script that fills it. */
-export function pageHtml(title: string): string {
-  return `<style>${CSS}</style><div class="app"><header><h1>${esc(title)}</h1><span class="sub" id="sub"></span>`
+/** The fixed page of a view: header, live status, the contents slot, and the script that fills it; `css` is the view's
+ * own stylesheet, after the shared one. */
+export function pageHtml(title: string, css = ""): string {
+  return `<style>${CSS}${css}</style><div class="app"><header><h1>${esc(title)}</h1><span class="sub" id="sub"></span>`
     + `<span id="live"></span><span class="actions"><button type="button" data-action="refresh">↻ Refresh</button></span>`
     + `</header><div id="flash"></div><div id="confirm"></div><div id="body"></div></div><script>${SCRIPT}</script>`;
 }

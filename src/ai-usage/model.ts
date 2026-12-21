@@ -45,10 +45,12 @@ export function leftOf(w: UsageWindow): number | undefined {
   return w.usedPct === undefined ? undefined : Math.max(0, Math.min(100, 100 - w.usedPct));
 }
 
-/** The window that runs out first: least left, then soonest reset. */
+/** The window that runs out first: least left, then soonest reset; a scoped window only when it is all there is. */
 export function bindingWindow(windows: readonly UsageWindow[]): UsageWindow | undefined {
+  // A scoped limit (one model's share) runs out without stopping the account; it binds only when nothing else is read.
+  const whole = windows.filter((w) => w.scope === undefined && leftOf(w) !== undefined);
   let best: UsageWindow | undefined;
-  for (const w of windows) {
+  for (const w of whole.length > 0 ? whole : windows) {
     const left = leftOf(w);
     if (left === undefined) continue;
     const bestLeft = best === undefined ? undefined : leftOf(best);

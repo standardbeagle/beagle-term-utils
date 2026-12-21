@@ -29,6 +29,24 @@ test("Claude's usage answer: every window with a utilization, named for people",
   ]);
 });
 
+test("Claude's scoped limits: Fable's weekly allowance is its own window, never the account's binding one", () => {
+  const usage = {
+    seven_day: { utilization: 92, resets_at: "2026-12-26T11:00:00+00:00" },
+    limits: [
+      { kind: "weekly_all", group: "weekly", percent: 92, resets_at: "2026-12-26T11:00:00+00:00", scope: null },
+      { kind: "weekly_scoped", group: "weekly", percent: 100, resets_at: "2026-12-26T11:00:00+00:00", scope: { model: { id: null, display_name: "Fable" } }, scope_key: "fable" },
+    ],
+    weekly_scoped_shares: [{ limit_index: 1, used_percent_of_weekly: 50, allowance_percent_of_weekly: 50 }],
+  };
+  const w = claudeWindows(usage);
+  assert.deepEqual(w, [
+    { name: "week", usedPct: 92, resetsAt: Date.parse("2026-12-26T11:00:00Z") },
+    { name: "Fable · week", usedPct: 100, scope: "fable", resetsAt: Date.parse("2026-12-26T11:00:00Z"), note: "at most 50% of the week" },
+  ]);
+  // Fable used up does not empty the account: the whole-week window still decides what is left.
+  assert.equal(bindingWindow(w)?.name, "week");
+});
+
 test("ChatGPT's usage answer: plan windows by length, extra limits, and gated models", () => {
   const w = codexWindows({
     rate_limit: {
@@ -140,9 +158,9 @@ test("renderings: headroom per tool, hosts compressed, failures shown, names esc
   assert.ok(html.includes(`data-in="${String(NOW + 7 * H)}" data-pre="resets ">resets in 7h<`));
   assert.equal(brief(m), "claude 53% used · agy 5% used · 1 hosts not read");
   assert.ok(!html.includes("<b>me</b>"), "labels are escaped");
-  assert.ok(html.includes("Hosts not read"));
-  assert.match(html, /<tbody data-row data-f-host="box1" data-f-level="low">/);
-  assert.match(html, /<tr data-row data-f-host="winbox">/);
+  assert.ok(html.includes("1 not read"));
+  assert.match(html, /<div class="acct" id="acct-[^"]+" data-row data-f-host="box1" data-f-level="low">/);
+  assert.match(html, /<div class="herr" data-f-host="winbox">/);
   assert.deepEqual(m.hosts, [{ host: "box1" }, { host: "winbox", error: "no node on this host (install node >= 26 there)" }]);
   assert.match(html, /data-action="recheck" data-args="\{&#34;host&#34;:&#34;winbox&#34;\}"/);
   assert.match(html, /<select data-filter="host"><option value="">every host<\/option><option value="box1">box1<\/option><option value="winbox">/);
