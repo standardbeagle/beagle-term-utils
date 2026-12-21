@@ -27,7 +27,8 @@ import { Alerter } from "./notice.ts";
 import { type Flash, pageHtml, type PanelData, panelData } from "./page.ts";
 import { pinLine } from "./pin.ts";
 import {
-  clearStatus, NORMAL, parseStatusWidth, plainLine, setStatus, statusAvailable, type StatusItem, type StatusTone, toneOf, worseTone,
+  clearStatus, NORMAL, parseStatusWidth, plainLine, richStatusAvailable, setStatus, statusAvailable, type StatusItem, type StatusRich,
+  type StatusTone, toneOf, worseTone,
 } from "./status.ts";
 import { clock } from "./time.ts";
 
@@ -52,6 +53,9 @@ export interface ViewSpec<M> {
   /** The --status item's text for a width (--status-width: NARROW, NORMAL, WIDE or characters), plain text. Without
    * it the item shows the pinned line. */
   statusText?(model: M, now: number, width: number): string;
+  /** The --status item's rich parts (segments, a structured tooltip, short and long text), sent when BeagleTerm
+   * advertises status.items.rich; the plain text, tone and tooltip stay what an older BeagleTerm shows. */
+  statusRich?(model: M, now: number, width: number): StatusRich;
   /** The --status item's whole tooltip, laid out by the view (used as given; BeagleTerm adds what a click does). Without
    * it the tooltip is statusDetail's lines and the click. */
   statusTooltip?(model: M, now: number): string;
@@ -199,7 +203,8 @@ const SLOW_COLLECT_MS = 1500;
 
 /** The --status item for a model: the pinned line as plain text, its tone from what the view would alert on, a few
  * lines of detail as its tooltip, and a click that opens the full view. */
-export function statusItem<M>(spec: ViewSpec<M>, model: M, line: string, now: number, threshold: number | undefined): StatusItem {
+export function statusItem<M>(spec: ViewSpec<M>, model: M, line: string, now: number, threshold: number | undefined,
+  width: number = NORMAL): StatusItem {
   const severities = spec.alerts === undefined
     ? []
     : spec.alerts.read(model, now, threshold ?? spec.alerts.defaultThreshold).active.map((a) => a.severity);
@@ -210,6 +215,7 @@ export function statusItem<M>(spec: ViewSpec<M>, model: M, line: string, now: nu
       ?? [...detail.map(plainLine), `click: open ${spec.name}`].filter((x) => x !== "").join("\n"),
     tone: worseTone(toneOf(severities, spec.unreadable?.(model) ?? false), spec.statusTone?.(model, now)),
     click: `${spec.name} --open`,
+    ...(spec.statusRich === undefined ? {} : { rich: spec.statusRich(model, now, width) }),
   };
 }
 
@@ -246,6 +252,8 @@ export async function runView<M>(spec: ViewSpec<M>, argv: readonly string[]): Pr
     return 0;
   }
   const args = await resolveStatus(parsed, spec.name);
+  // Asked once: whether the window renders rich items. A plain item is what it shows otherwise.
+  const rich = args.status && spec.statusRich !== undefined && await richStatusAvailable();
   const panel = (args.panel || args.status) && inBeagleTerm();
   const page = pageHtml(spec.title);
   // --pin and --status show the same data as one line: the post carries it (PanelData.pin) and this sends only that.
@@ -254,7 +262,8 @@ export async function runView<M>(spec: ViewSpec<M>, argv: readonly string[]): Pr
       if (model === undefined) return undefined;
       const now = Date.now();
       const text = spec.statusText === undefined ? data.pin ?? "" : spec.statusText(model, now, args.statusWidth);
-      const err = await setStatus(spec.name, statusItem(spec, model, pinLine(text, data.live, now), now, args.alertThreshold));
+      const item = statusItem(spec, model, pinLine(text, data.live, now), now, args.alertThreshold, args.statusWidth);
+      const err = await setStatus(spec.name, item, rich);
       return err === undefined ? undefined : `the status item could not be set: ${err}`;
     }
     if (args.pin) {

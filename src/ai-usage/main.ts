@@ -7,6 +7,7 @@ import { parseLatest } from "./model.ts";
 import { brief, pinSummary, renderBody, renderText, statusDetail, subText } from "./render.ts";
 import { burnTone, statusText } from "./status-line.ts";
 import { statusTooltip } from "./tooltip.ts";
+import { statusRich } from "./status-rich.ts";
 
 const USAGE = `ai-usage — what is left on every AI account the fleet is signed in to (Claude, Codex/ChatGPT, agy, opencode)
 
@@ -49,6 +50,7 @@ process.exitCode = await runView(
     statusDetail,
     statusText,
     statusTooltip,
+    statusRich,
     statusTone: burnTone,
     unreadable: (m) => m.hostErrors.length > 0,
     act,
