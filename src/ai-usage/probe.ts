@@ -157,11 +157,39 @@ export function claudeWindows(usage: J): UsageWindow[] {
   return out;
 }
 
-async function claude(home: string, where: string): Promise<Account | undefined> {
-  const creds = o(readJson(join(home, ".claude", ".credentials.json")), "claudeAiOauth");
+/** A Claude Code sign-in: its config dir (credentials) and the state file beside it (the account's id and email). The
+ * default one is ~/.claude with ~/.claude.json; one under CLAUDE_CONFIG_DIR keeps both in that dir. */
+export interface ClaudeConfig {
+  readonly dir: string;
+  readonly state: string;
+  readonly where: string;
+}
+
+/** The per-account config dirs: every dir in $CLAUDE_ACCOUNTS_DIR (default ~/.claude-accounts), each run as
+ * CLAUDE_CONFIG_DIR=<that dir>. Its place is "acct:<dir name>", so a launcher can find the dir an account lives in. */
+export function claudeConfigs(home: string, where: string, accountsDir?: string): ClaudeConfig[] {
+  const out: ClaudeConfig[] = [{ dir: join(home, ".claude"), state: join(home, ".claude.json"), where }];
+  if (accountsDir === undefined) return out;
+  let names: string[];
+  try {
+    names = readdirSync(accountsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+  } catch {
+    return out;
+  }
+  for (const name of names) {
+    if (!/^[A-Za-z0-9_-]+$/.test(name)) continue;
+    const dir = join(accountsDir, name);
+    out.push({ dir, state: join(dir, ".claude.json"), where: `acct:${name}` });
+  }
+  return out;
+}
+
+async function claude(c: ClaudeConfig): Promise<Account | undefined> {
+  const where = c.where;
+  const creds = o(readJson(join(c.dir, ".credentials.json")), "claudeAiOauth");
   const token = s(creds, "accessToken");
   if (token === undefined) return undefined;
-  const acct = o(readJson(join(home, ".claude.json")), "oauthAccount");
+  const acct = o(readJson(c.state), "oauthAccount");
   const id = s(acct, "accountUuid") ?? s(creds, "accountUuid") ?? fingerprint(token);
   // "default_claude_max_20x" under subscriptionType "max": the plan is "max 20x".
   const tier = s(creds, "rateLimitTier")?.replace(/^default_claude_(max_)?/, "").replace(/_/g, " ");
@@ -462,8 +490,10 @@ function machineId(): string {
 
 export async function probe(): Promise<ProbeResult> {
   const jobs: Promise<Account | Account[] | undefined>[] = [];
+  const accountsDir = process.env["CLAUDE_ACCOUNTS_DIR"] ?? join(homedir(), ".claude-accounts");
   for (const { home, where } of homes()) {
-    jobs.push(claude(home, where), agy(home, where), ...codexLogins(home, where).map(codexAccount));
+    const configs = claudeConfigs(home, where, where === "wsl" ? accountsDir : undefined);
+    jobs.push(...configs.map(claude), agy(home, where), ...codexLogins(home, where).map(codexAccount));
     if (where === "wsl") jobs.push(opencode(home));
   }
   const accounts = (await Promise.all(jobs)).flat().filter((a): a is Account => a !== undefined);
