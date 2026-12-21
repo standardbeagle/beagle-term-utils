@@ -81,3 +81,10 @@ test("an account's tone: bad when used up or out within the hour, warn when low 
   assert.equal(accountTone(acct("claude", "a", 8), NOW), "warn");
   assert.equal(accountTone(acct("claude", "a", 40), NOW), undefined);
 });
+
+test("a refilling account's rate row says refilling, never a negative rate", () => {
+  const refill: UsageModel = { ...m, hostErrors: [], accounts: [acct("agy", "g@example.com", 98, { burn: { pctPerHour: -1.2, spanMs: H, verdict: "ok" } })] };
+  const r = statusRich(refill, NOW, WIDE);
+  assert.deepEqual(r.tooltip?.[1]?.rows?.at(-1), { label: "rate", value: "refilling" });
+  assert.doesNotMatch(JSON.stringify(r), /-1\.2|%\/h/);
+});

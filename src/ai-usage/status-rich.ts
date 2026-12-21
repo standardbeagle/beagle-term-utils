@@ -6,7 +6,7 @@
 // BeagleTerm's bounds (StatusItemRich.cs) shape it: at most 6 segments, 8 tooltip sections, 12 rows a section and 40
 // in all, a 160-character long text. What does not fit is counted in a last note, never cut mid-way by the daemon.
 
-import { etaText } from "./burn.ts";
+import { etaText, rateText } from "./burn.ts";
 import { leftOf, TOOL_NAME, type AccountView, type UsageModel } from "./model.ts";
 import { ICON, statusText, textWidth, worstFirst } from "./status-line.ts";
 import { summaryParts } from "./tooltip.ts";
@@ -48,10 +48,11 @@ function heading(a: AccountView): string {
   return textWidth(h) <= MAX_HEADING ? h : `${Array.from(h).slice(0, MAX_HEADING - 1).join("")}…`;
 }
 
-function rateText(a: AccountView, now: number): string | undefined {
+function rateLine(a: AccountView, now: number): string | undefined {
   const eta = etaText(a.burn, now);
   if (eta === "" || a.burn === undefined || (a.leftPct ?? 0) <= 0) return undefined;
-  return `${eta} · ${String(Math.round(a.burn.pctPerHour * 10) / 10)}%/h`;
+  const rate = rateText(a.burn);
+  return rate === eta ? eta : `${eta} · ${rate}`;
 }
 
 function segmentOf(a: AccountView, named: boolean, now: number): StatusSegment {
@@ -66,7 +67,7 @@ function segmentOf(a: AccountView, named: boolean, now: number): StatusSegment {
       return [w.name, l === undefined ? w.remaining : `${String(Math.round(l))}% left`, w.resetsAt === undefined ? undefined : `resets ${until(w.resetsAt, now)}`]
         .filter((x) => x !== undefined).join(" · ");
     }),
-    rateText(a, now),
+    rateLine(a, now),
   ].filter((x): x is string => x !== undefined && x !== "").join("\n");
   return {
     text: `${ICON[a.tool]} ${named ? `${shortLabel(a.label)} ` : ""}${String(left)}%${outSoon ? ` ${eta}` : ""}`,
@@ -84,7 +85,7 @@ function rowsOf(a: AccountView, now: number): StatusTooltipRow[] {
     const tone: StatusTone | undefined = l === undefined ? undefined : l <= 0 ? "bad" : l < LOW ? "warn" : undefined;
     return { label: w.name, ...(value === "" ? {} : { value }), ...(tone === undefined ? {} : { tone }), ...(l === undefined ? {} : { meter: used(l) }) };
   });
-  const rate = rateText(a, now);
+  const rate = rateLine(a, now);
   if (rate !== undefined) {
     const tone = a.burn?.verdict === "out" ? accountTone(a, now) : undefined;
     rows.push({ label: "rate", value: rate, ...(tone === undefined ? {} : { tone }) });
