@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { runView } from "../lib/view.ts";
 import { act } from "./act.ts";
+import { paceMain } from "./pace-cmd.ts";
 import { DEFAULT_LOW_PERCENT, usageAlerts } from "./alerts.ts";
 import { collect } from "./collect.ts";
 import { parseLatest } from "./model.ts";
@@ -32,10 +33,15 @@ Watching in BeagleTerm, an account below 10% left raises a notice (Inbox, phone)
 and it turns into "back to N% left" when the account resets: --alert <percent> changes the 10, --no-alerts turns
 them off.
 
+Over pace: an account projected to run dry an hour or more before its budget allows (Claude: 5/7 of its week;
+Codex: the whole week) raises one notice, hours ahead, and "back on pace" when it is. \`ai-usage pace\` says which
+Claude account a new session should use (ai-usage pace --help).
+
 Each host in your machines list (README: Config) is read over ssh, with its own sign-ins, on that host: tokens
 never leave it and are never refreshed. An account signed in on several hosts is one row.`;
 
-process.exitCode = await runView(
+const argv = process.argv.slice(2);
+process.exitCode = argv[0] === "pace" ? await paceMain(argv.slice(1)) : await runView(
   {
     name: "ai-usage",
     title: "AI usage",
@@ -57,5 +63,5 @@ process.exitCode = await runView(
     alerts: { defaultThreshold: DEFAULT_LOW_PERCENT, read: usageAlerts },
     latest: { parse: parseLatest },
   },
-  process.argv.slice(2),
+  argv,
 );

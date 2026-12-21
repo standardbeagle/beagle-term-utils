@@ -27,6 +27,16 @@ cd beagle-term-utils
 `./install.sh --remove` takes them out again. `BIN=/somewhere ./install.sh` puts the wrappers elsewhere. To pin a
 version, check out a release tag before running `install.sh`; the wrappers run whatever the checkout holds.
 
+## Pace
+
+`ai-usage pace` answers "is the fleet over its AI budget, and which Claude account should a new session use?". A
+Claude Max account's week is paced to last 5/7 of the week, and Codex's the whole week. The account it picks resets
+soonest and still has room under its pace line. `--json` for scripts, `--launch` for a launcher
+(`CLAUDE_CONFIG_DIR=<dir>`). Exit 0: an account has room. Exit 1: over pace. Watching, an account projected to run
+dry before its budget allows raises one notice, hours ahead. Each dir in `~/.claude-accounts/` (or
+`$CLAUDE_ACCOUNTS_DIR`) is read as a Claude sign-in of its own (`CLAUDE_CONFIG_DIR=<that dir> claude`). The budget
+math and what to do when over pace: [docs/pace.md](docs/pace.md).
+
 ## Config
 
 Nothing about your machines is in the code. Two files hold it, both optional:

@@ -1,0 +1,80 @@
+// UNPROTECTED VARIANT of ../pace-alert.kdl: no hold. An eased projection clears the notice at once (as if "over
+// its line" were not part of the condition), so the next early projection posts a second notice in the same episode.
+// check must FAIL here, on one-notice-per-episode. Not a document.
+// The life of one paced account's pace alert (src/ai-usage/alerts.ts paceAlerts, over pace.ts's report), as an
+// `ai-usage --status` or `--watch` watcher raises it through lib/alerts.ts planAlerts on every refresh.
+//
+//   Quiet    at or under its pace line, no early run-dry projected: no notice
+//   Leaning  over its line, but not projected to run dry an hour or more before its deadline: no notice
+//   Told     projected to run dry at least an hour before its deadline (the 5/7 point for Claude, the reset for Codex):
+//            one notice, raised once, hours ahead
+//   Holding  the projection eased (idle for a while, a lower rate) but it is still over its line: the same notice
+//            stands, unchanged, so an account near its line does not come and go
+//   Empty    used up: no pace notice; the low alert ("used up") is the one that speaks
+//
+// "Back on pace" (an info follow-up in place of the notice) ends an episode: under its line again, or a new week. An
+// account a refresh cannot read (a host not reached, an expired token) keeps whatever it had.
+//
+// One account. Checked only: the rule itself is unit-tested on fixtures (src/ai-usage/pace.test.ts).
+// models/unprotected/pace-alert.kdl is this model without the hold; check must find a second notice in one episode.
+model "pace-alert-unprotected"
+fixture "one-paced-account"
+actor "timer" role="timer"
+
+machine "Pace" {
+    state "Quiet" initial=#true terminal=#true observe="no pace notice; ai-usage pace says on or under pace"
+    state "Leaning" observe="no pace notice; ai-usage pace says over pace, no early run-dry"
+    state "Told" observe="one pace notice: over pace, runs dry ~<time>"
+    state "Holding" observe="the same pace notice, not posted again; ai-usage pace says over pace"
+    state "Empty" terminal=#true observe="no pace notice; the low alert says used up"
+
+    field "notices" type="int" initial="0" observe="pace notices standing for the account"
+    field "posts" type="int" initial="0" observe="pace notices posted since the episode began (the account last at or under its line)"
+
+    instance "a" initial="Quiet"
+
+    action "goesOver" environment=#true description="a refresh finds it over its line, not projected early" {
+        move from="Quiet" to="Leaning"
+        roles "timer"
+    }
+    action "projectsEarly" environment=#true description="a refresh projects it dry an hour or more before its deadline" {
+        move from="Quiet" to="Told" { set "notices" "1"; set "posts" "posts + 1"; }
+        move from="Leaning" to="Told" { set "notices" "1"; set "posts" "posts + 1"; }
+        move from="Told" to="Told"
+        move from="Holding" to="Told"
+        roles "timer"
+    }
+    action "projectionEases" environment=#true description="the rate drops: no early run-dry now, still over its line" {
+        move from="Told" to="Leaning" { set "notices" "0"; }
+        roles "timer"
+    }
+    action "backUnderLine" environment=#true description="under its line with no early run-dry, or a new week: back on pace" {
+        move from="Leaning" to="Quiet"
+        move from="Told" to="Quiet" { set "notices" "0"; set "posts" "0"; }
+        move from="Holding" to="Quiet" { set "notices" "0"; set "posts" "0"; }
+        roles "timer"
+    }
+    action "usedUp" environment=#true description="nothing left in its week: the pace notice is withdrawn" {
+        move from="Quiet" to="Empty"
+        move from="Leaning" to="Empty"
+        move from="Told" to="Empty" { set "notices" "0"; set "posts" "0"; }
+        move from="Holding" to="Empty" { set "notices" "0"; set "posts" "0"; }
+        roles "timer"
+    }
+    action "weekResets" environment=#true description="its week resets" {
+        move from="Empty" to="Quiet"
+        roles "timer"
+    }
+    action "notRead" environment=#true description="a refresh cannot read the account: nothing changes" {
+        move from="Quiet" to="Quiet"
+        move from="Leaning" to="Leaning"
+        move from="Told" to="Told"
+        move from="Holding" to="Holding"
+        move from="Empty" to="Empty"
+        roles "timer"
+    }
+}
+
+invariant "one-notice-per-episode" "a.posts <= 1"
+invariant "a-notice-only-while-over" "a in (Told, Holding) or a.notices == 0"
+invariant "over-and-early-is-told" "not (a in (Told, Holding)) or a.notices == 1"
