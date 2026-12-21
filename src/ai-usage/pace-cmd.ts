@@ -1,6 +1,6 @@
 // `ai-usage pace`: the pace report (pace.ts) for scripts and launchers.
 //
-//   ai-usage pace              the choice, then each paced account: on, over or under pace, and when it runs dry
+//   ai-usage pace              the choice, then each paced account: on, over or under pace, and when it runs empty
 //   ai-usage pace --json       the report as JSON (pace.ts PaceReport, with `here` and `launch`)
 //   ai-usage pace --here       choose only among the Claude accounts signed in on this host (its Linux side)
 //   ai-usage pace --launch     one line for a launcher: CLAUDE_CONFIG_DIR=<dir>, or CLAUDE_CONFIG_DIR= for the default
@@ -20,7 +20,7 @@ import { paceReport, type PaceReport, paceText } from "./pace.ts";
 
 export const PACE_USAGE = `ai-usage pace — is the fleet over its AI budget, and which Claude account should a new session use
 
-  ai-usage pace              the choice, then every paced account: on, over or under pace, and when it runs dry
+  ai-usage pace              the choice, then every paced account: on, over or under pace, and when it runs empty
   ai-usage pace --json       the same as JSON, for scripts and agents
   ai-usage pace --here       choose among the Claude accounts signed in on this host only
   ai-usage pace --launch     one line for a launcher: CLAUDE_CONFIG_DIR=<dir> (empty: the default ~/.claude)

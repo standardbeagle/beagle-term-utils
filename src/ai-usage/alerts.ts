@@ -1,20 +1,22 @@
 // ai-usage's alerts, two kinds, one notice per account per kind:
 //
 //   low:<id>   an account with less than N% left in its tightest window (--alert N, default 10). Raised when it drops
-//              below N, raised again when it runs out, and replaced by "back to N% left" once it is above N again.
+//              below N, raised again when it is empty, and replaced by "down to N% used" once it is back above N. A paced
+//              account (Claude, Codex) whose week reads is left to its pace alert unless it is empty: 96% used an hour
+//              before its reset is on pace, not an alarm.
 //   pace:<id>  a paced account (pace.ts: Claude to 5/7 of its week, Codex to all of it) projected to run dry at least an
 //              hour before its deadline: raised once, hours ahead, while there is still time to move work elsewhere.
 //              The episode ends when the account is back under its pace line with no early run-dry projected (replaced
-//              by "back on pace"), or when it is used up (withdrawn: the low alert says so). Between the two (over the
+//              by "back on pace"), or when it is empty (withdrawn: the low alert says so). Between the two (over the
 //              line, the projection eased) the notice stands as it is, so an account near its line does not come and go.
 //
 // An account this refresh could not read keeps whatever it had.
 
 import type { Alert, AlertReading } from "../lib/alerts.ts";
-import { until } from "../lib/time.ts";
 import { type AccountView, TOOL_NAME, type UsageModel } from "./model.ts";
-import { type AccountPace, EARLY_BY_MS, paceReport, utcClock } from "./pace.ts";
+import { accountPace, type AccountPace, EARLY_BY_MS, paceReport, utcClock } from "./pace.ts";
 import { hostsText } from "./render.ts";
+import { emptyIn, inRough, paceFacts, rateWords, shortName, usedLine, whenLine } from "./words.ts";
 
 export const DEFAULT_LOW_PERCENT = 10;
 
@@ -23,7 +25,18 @@ const PACE_KEY = "pace:";
 
 function where(a: AccountView, now: number): string {
   const reset = a.binding?.resetsAt;
-  return `${reset === undefined ? "" : `resets ${until(reset, now)} · `}on ${hostsText(a.hosts)}`;
+  return `${reset === undefined ? "" : `resets ${utcClock(reset)} (${inRough(reset, now)}) · `}on ${hostsText(a.hosts)}`;
+}
+
+/** Claude and Codex: their state is about their week, so the window needs no naming. */
+function pacedTool(a: AccountView): boolean {
+  return a.tool === "claude" || a.tool === "codex";
+}
+
+/** Left to the pace alert: a paced account whose week reads and is not empty. */
+function pacedAndReading(a: AccountView, now: number): boolean {
+  const p = accountPace(a, now);
+  return p?.pace !== undefined && p.state !== "empty";
 }
 
 export function lowAlerts(m: UsageModel, now: number, percent: number): AlertReading {
@@ -31,13 +44,13 @@ export function lowAlerts(m: UsageModel, now: number, percent: number): AlertRea
   const byKey = new Map<string, AccountView>();
   for (const a of m.accounts) {
     byKey.set(`${KEY}${a.id}`, a);
-    if (a.error !== undefined || a.leftPct === undefined || a.leftPct >= percent) continue;
+    if (a.error !== undefined || a.leftPct === undefined || a.leftPct >= percent || pacedAndReading(a, now)) continue;
     const empty = a.leftPct <= 0;
     const window = a.binding?.name ?? "";
     active.push({
       key: `${KEY}${a.id}`,
       sig: empty ? "empty" : "low",
-      title: `${TOOL_NAME[a.tool]} ${a.label}: ${empty ? "used up" : `${String(Math.round(a.leftPct))}% left`}${window === "" ? "" : ` (${window})`}`,
+      title: `${TOOL_NAME[a.tool]} ${shortName(a.label)}: ${empty ? "empty" : `${String(Math.round(100 - a.leftPct))}% used`}${window === "" || pacedTool(a) ? "" : ` (${window})`}`,
       summary: where(a, now),
       severity: empty ? "error" : "warning",
     });
@@ -57,7 +70,7 @@ export function lowAlerts(m: UsageModel, now: number, percent: number): AlertRea
       return {
         key,
         sig: "reset",
-        title: `${TOOL_NAME[a.tool]} ${a.label}: back to ${String(Math.round(a.leftPct))}% left`,
+        title: `${TOOL_NAME[a.tool]} ${shortName(a.label)}: down to ${String(Math.round(100 - a.leftPct))}% used`,
         summary: where(a, now),
         severity: "info",
       };
@@ -72,11 +85,11 @@ export function runsDryEarly(p: AccountPace): boolean {
   return p.state === "over" && w !== undefined && dryAt !== undefined && w.drysEarly && w.deadline - dryAt >= EARLY_BY_MS;
 }
 
+/** "86% used, 44% expected by now · empty ~Mon 20:14Z (in ~4h), 5d before reset Sat 11:00Z · 3.3%/h · on box1, hub". */
 function paceSummary(p: AccountPace, now: number): string {
-  const w = p.pace;
-  if (w === undefined) return `on ${hostsText(p.hosts)}`;
-  const point = p.tool === "claude" ? `5/7 point ${utcClock(w.deadline)} · ` : "";
-  return `${String(Math.round(w.usedPct))}% used, pace ${String(Math.round(w.linePct))}% · ${point}resets ${until(w.resetsAt, now)} · on ${hostsText(p.hosts)}`;
+  if (p.pace === undefined) return `on ${hostsText(p.hosts)}`;
+  const f = paceFacts(p);
+  return [usedLine(f), whenLine(f, now), rateWords(f), `on ${hostsText(p.hosts)}`].filter((x) => x !== undefined && x !== "").join(" · ");
 }
 
 export function paceAlerts(m: UsageModel, now: number): AlertReading {
@@ -85,7 +98,7 @@ export function paceAlerts(m: UsageModel, now: number): AlertReading {
   const active: Alert[] = report.accounts.filter(runsDryEarly).map((p) => ({
     key: `${PACE_KEY}${p.id}`,
     sig: "over",
-    title: `${TOOL_NAME[p.tool]} ${p.label}: over pace, runs dry ~${utcClock(p.pace?.dryAt ?? now)}`,
+    title: `${TOOL_NAME[p.tool]} ${shortName(p.label)}: over pace · ${emptyIn(paceFacts(p), now) ?? "soon empty"}`,
     summary: paceSummary(p, now),
     severity: "warning",
   }));
@@ -102,8 +115,8 @@ export function paceAlerts(m: UsageModel, now: number): AlertReading {
     },
     followUp: (key) => {
       const p = byKey.get(key);
-      if (p === undefined || p.state === "empty") return undefined; // gone, or used up: the low alert speaks
-      return { key, sig: "on-pace", title: `${TOOL_NAME[p.tool]} ${p.label}: back on pace`, summary: paceSummary(p, now), severity: "info" };
+      if (p === undefined || p.state === "empty") return undefined; // gone, or empty: the low alert speaks
+      return { key, sig: "on-pace", title: `${TOOL_NAME[p.tool]} ${shortName(p.label)}: back on pace`, summary: paceSummary(p, now), severity: "info" };
     },
   };
 }

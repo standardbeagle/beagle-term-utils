@@ -1,0 +1,59 @@
+// Which notice speaks for one paced account (Claude or Codex): the low alert (src/ai-usage/alerts.ts lowAlerts) or the
+// pace alert (paceAlerts, models/pace-alert.kdl). One voice per account: a paced account whose week reads is the pace
+// alert's until it is empty; the low alert speaks only for "empty", or when the week does not read and only a shorter
+// window can be judged.
+//
+//   Paced     its week reads and it is not empty: no low notice, however near full (96% used on pace near its reset is
+//             not an alarm); the pace alert may stand
+//   Empty     used up: one low notice "empty"; the pace notice is withdrawn
+//   NoWeek    the week does not read (only a 5 h window): the low alert judges that window, the pace alert cannot
+//
+// One account. Checked only: the rule is unit-tested on fixtures (words.test.ts "no false alarm").
+// models/unprotected/low-alert.kdl is this model with the old low rule (any window near full); check must fail.
+model "low-alert"
+fixture "one-paced-account"
+actor "timer" role="timer"
+
+machine "Voice" {
+    state "Paced" initial=#true terminal=#true observe="no low notice; ai-usage pace reads its week"
+    state "Empty" terminal=#true observe="one low notice: <account>: empty; no pace notice"
+    state "NoWeek" terminal=#true observe="low notice only if its shorter window is near full"
+
+    field "low" type="int" initial="0" observe="low notices standing for the account"
+    field "pace" type="int" initial="0" observe="pace notices standing for the account"
+
+    instance "a" initial="Paced"
+
+    action "overPaceEarly" environment=#true description="a refresh projects it empty an hour or more early" {
+        move from="Paced" to="Paced" { set "pace" "1"; }
+        roles "timer"
+    }
+    action "backOnPace" environment=#true description="under its line again" {
+        move from="Paced" to="Paced" { set "pace" "0"; }
+        roles "timer"
+    }
+    action "nearFull" environment=#true description="its tightest window passes the low threshold, not empty" {
+        move from="Paced" to="Paced"
+        move from="NoWeek" to="NoWeek" { set "low" "1"; }
+        roles "timer"
+    }
+    action "usedUp" environment=#true description="nothing left in its week" {
+        move from="Paced" to="Empty" { set "low" "1"; set "pace" "0"; }
+        roles "timer"
+    }
+    action "weekResets" environment=#true description="its week resets: the low notice becomes 'down to N% used'" {
+        move from="Empty" to="Paced" { set "low" "0"; }
+        roles "timer"
+    }
+    action "weekUnread" environment=#true description="a refresh reads only a shorter window" {
+        move from="Paced" to="NoWeek" { set "pace" "0"; }
+        roles "timer"
+    }
+    action "weekReadsAgain" environment=#true description="the week reads again" {
+        move from="NoWeek" to="Paced" { set "low" "0"; }
+        roles "timer"
+    }
+}
+
+invariant "one-voice" "not (a.low == 1 and a.pace == 1)"
+invariant "no-low-while-paced" "not (a in (Paced)) or a.low == 0"

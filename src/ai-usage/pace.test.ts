@@ -81,8 +81,8 @@ test("today: main over pace and dry by ~19:52Z, second on pace past its 5/7 poin
   assert.equal(r.pick, "claude:second", "resets soonest and has room: use it or lose it");
   assert.equal(r.overPace, false);
   const text = paceText(r, (id) => id);
-  assert.match(text, /^use claude:second: resets soonest with room under its pace$/m);
-  assert.match(text, /^claude claude:main: over pace · 80% used, pace 43% · 3\.4%\/h · runs dry ~Mon 19:52Z \(5\/7 point Thu 11:00Z\) · resets Sat 11:00Z$/m);
+  assert.match(text, /^use claude:second · on pace · 96% used \(4% left\), 100% expected by now · ~7h to empty, est. Mon 20:30Z · resets in ~10h · the soonest reset with room under its pace$/m);
+  assert.match(text, /^claude claude:main: over pace · 80% used, 43% expected by now · ~6h to empty, est. Mon 20:00Z · resets in ~5d · 3\.4%\/h now$/m);
 });
 
 test("the choice: soonest reset WITH room, never one that is over, used up or blocked by its 5 h window", () => {
@@ -125,8 +125,8 @@ test("the pace alert: raised once hours ahead, held while over its line, 'back o
   const op = first[0];
   assert.ok(op?.op === "raise");
   assert.deepEqual([op.alert.key, op.alert.sig, op.alert.severity], ["pace:claude:main", "over", "warning"]);
-  assert.equal(op.alert.title, "Claude main@example.com: over pace, runs dry ~Mon 19:52Z");
-  assert.equal(op.alert.summary, "80% used, pace 43% · 5/7 point Thu 11:00Z · resets in 4d 21h · on hub");
+  assert.equal(op.alert.title, "Claude main: over pace · ~6h to empty");
+  assert.equal(op.alert.summary, "80% used, 43% expected by now · ~6h to empty, est. Mon 20:00Z · resets in ~5d · 3.4%/h now · on hub");
   assert.ok(op.alert.title.length <= 80, "a notice title people read at a glance");
   assert.deepEqual(refresh(today(3.6)), [], "the same episode at another rate: not posted again");
   // Idle now (no recent use) but still over its line: the notice stands as it is.
@@ -135,7 +135,7 @@ test("the pace alert: raised once hours ahead, held while over its line, 'back o
   const reset = buildModel([probe("hub", [acct({ id: "claude:main", label: "main@example.com", windows: [week(2, new Date(NOW + 160 * H).toISOString())] })])], NOW, "hub");
   const back = refresh(reset);
   assert.equal(back.length, 1);
-  assert.ok(back[0]?.op === "clear" && back[0].followUp?.title === "Claude main@example.com: back on pace");
+  assert.ok(back[0]?.op === "clear" && back[0].followUp?.title === "Claude main: back on pace");
   assert.deepEqual(book, {});
   refresh(today());
   const empty = buildModel([probe("hub", [acct({ id: "claude:main", label: "main@example.com", windows: [week(100, "2026-12-26T11:00:00Z")] })])], NOW, "hub");
@@ -155,10 +155,10 @@ test("a projection that runs dry less than an hour early, or an account under it
 
 test("the low and pace alerts share one reading, each key answered by its own kind", () => {
   const r = usageAlerts(today(), NOW, 10);
-  assert.deepEqual(r.active.map((a) => a.key).sort(), ["low:claude:second", "low:claude:third", "pace:claude:main"]);
+  assert.deepEqual(r.active.map((a) => a.key).sort(), ["low:claude:third", "pace:claude:main"], "second is on pace: its pace speaks, no low alarm");
   assert.equal(r.unsure("pace:claude:main"), true, "over its line: the pace kind holds it");
   assert.equal(r.followUp("pace:claude:main", { sig: "over", title: "", at: 0 })?.sig, "on-pace");
-  assert.equal(r.followUp("low:claude:main", { sig: "low", title: "", at: 0 })?.title, "Claude main@example.com: back to 20% left");
+  assert.equal(r.followUp("low:claude:main", { sig: "low", title: "", at: 0 })?.title, "Claude main: down to 80% used");
 });
 
 test("--launch: the config dir an account lives in on this host, the default dir first", () => {

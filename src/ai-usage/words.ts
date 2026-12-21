@@ -1,0 +1,249 @@
+// The one vocabulary every ai-usage surface speaks: the status item, its tooltip, the rich item, `ai-usage pace`, the
+// pace alert and the full table. One quantity — what is USED — in the bar and the number alike, and one set of state
+// words, so a reader who learns them in one place can read them in every other.
+//
+//   "86% used"                    the window that decides: a paced account's week, else its tightest window
+//   "44% expected by now"         where the budget (pace.ts) puts use at this moment
+//   ▰▰▰┃▰▰▱                       the bar: filled cells are what is used, ┃ is the expected mark; fill past it is over
+//   "over pace" / "on pace" / "under pace" / "empty" / "pace unknown"
+//   "empty in ~4h" / "empty ~Mon 20:15Z"   a projection at the rate named beside it ("3.3%/h now", "1.3%/h avg"),
+//                                          rounded to the quarter hour: an estimate, said as one
+//   ┃ expected by now: …                   the legend, said wherever the mark is
+//
+// Pure: a model in, words out.
+
+import { roughly } from "./burn.ts";
+import { leftOf, TOOL_NAME, type AccountView, type UsageModel } from "./model.ts";
+import { accountPace, type AccountPace, type PaceState, utcClock } from "./pace.ts";
+
+/** The words for a pace state. */
+export const STATE_WORD: Readonly<Record<PaceState, string>> = {
+  under: "under pace",
+  on: "on pace",
+  over: "over pace",
+  empty: "empty",
+  unknown: "pace unknown",
+};
+
+const round = (x: number): string => String(Math.round(x));
+
+/** What one account's numbers say, in the terms every surface uses. */
+export interface Facts {
+  /** Percent used of the window that decides, when one has a percentage. */
+  readonly usedPct?: number;
+  /** That window's name ("week", "5h", "Claude models"). */
+  readonly window?: string;
+  /** Percent the budget expects used by now (paced only). */
+  readonly expectedPct?: number;
+  /** "over pace", "empty", …; for an account that is not paced, "empty" or undefined. */
+  readonly state?: string;
+  /** When it is projected to run empty at its current rate, when that is before its reset. */
+  readonly emptyAt?: number;
+  readonly resetsAt?: number;
+  /** The rate the projection uses, percent an hour, and whether it is the period's average. */
+  readonly ratePctPerHour?: number;
+  readonly rateIsAverage?: boolean;
+}
+
+/** One account as every surface shows it. */
+export interface Reading extends Facts {
+  readonly account: AccountView;
+  /** Present for a paced account (Claude, Codex). */
+  readonly pace?: AccountPace;
+  /** A shorter window that is full now (a 5 h limit), while the week still has room. */
+  readonly blockedBy?: { readonly window: string; readonly resetsAt?: number };
+  /** The account cannot be read. */
+  readonly error?: string;
+}
+
+/** The facts of a paced account's pace, in the reading's terms (for `ai-usage pace` and the alert, which have no view). */
+export function paceFacts(p: AccountPace): Facts {
+  const w = p.pace;
+  if (w === undefined) return { state: STATE_WORD[p.state] };
+  return {
+    usedPct: w.usedPct,
+    window: w.window,
+    expectedPct: w.linePct,
+    state: STATE_WORD[p.state],
+    ...(w.dryAt !== undefined && w.dryAt < w.resetsAt && p.state !== "empty" ? { emptyAt: w.dryAt } : {}),
+    resetsAt: w.resetsAt,
+    ...(w.ratePctPerHour === undefined ? {} : { ratePctPerHour: w.ratePctPerHour, rateIsAverage: w.rateFrom === "period" }),
+  };
+}
+
+export function readingOf(a: AccountView, now: number): Reading {
+  if (a.error !== undefined) return { account: a, error: a.error };
+  const full = a.windows.find((w) => leftOf(w) === 0);
+  const p = accountPace(a, now);
+  if (p?.pace !== undefined) {
+    const blockedBy = p.blocked && p.state !== "empty" && full !== undefined
+      ? { window: full.name, ...(full.resetsAt === undefined ? {} : { resetsAt: full.resetsAt }) }
+      : undefined;
+    return { account: a, pace: p, ...paceFacts(p), ...(blockedBy === undefined ? {} : { blockedBy }) };
+  }
+  // Not paced (agy's pools, opencode providers), or paced with no weekly window that reads: the tightest window.
+  const b = a.binding;
+  const left = b === undefined ? undefined : leftOf(b);
+  if (b === undefined || left === undefined) return { account: a, ...(p === undefined ? {} : { pace: p, state: STATE_WORD.unknown }) };
+  const used = 100 - left;
+  const burn = a.burn;
+  const emptyAt = used < 100 && burn?.verdict === "out" && burn.outAt !== undefined ? burn.outAt : undefined;
+  return {
+    account: a,
+    ...(p === undefined ? {} : { pace: p }),
+    usedPct: used,
+    window: b.name,
+    ...(used >= 100 ? { state: STATE_WORD.empty } : p === undefined ? {} : { state: STATE_WORD.unknown }),
+    ...(emptyAt === undefined ? {} : { emptyAt }),
+    ...(b.resetsAt === undefined ? {} : { resetsAt: b.resetsAt }),
+    ...(burn === undefined || burn.pctPerHour <= 0 ? {} : { ratePctPerHour: burn.pctPerHour }),
+  };
+}
+
+/** How worrying a reading is, for ordering: over pace (soonest empty first), then on, under, empty, unknown, unpaced. */
+function concern(r: Reading): [number, number] {
+  const st = r.pace?.state;
+  if (r.error !== undefined) return [6, 0];
+  if (st === "over") return [0, r.emptyAt ?? Infinity];
+  if (r.pace === undefined && r.emptyAt !== undefined) return [1, r.emptyAt];
+  if (st === "on") return [2, r.resetsAt ?? Infinity];
+  if (st === "under") return [3, r.resetsAt ?? Infinity];
+  if (r.state === STATE_WORD.empty) return [4, r.resetsAt ?? Infinity];
+  if (st === "unknown") return [5, 0];
+  return [7, -(r.usedPct ?? 0)];
+}
+
+/** The account this host's terminals use, for the tool that matters most (Claude, then Codex, …), when it reads. */
+export function leadOf(m: UsageModel, now: number): Reading | undefined {
+  const here = m.here;
+  const readable = m.accounts.filter((a) => a.error === undefined);
+  const mine = here === undefined ? [] : readable.filter((a) => a.hosts.includes(here));
+  for (const tool of ["claude", "codex"] as const) {
+    const a = mine.find((x) => x.tool === tool);
+    if (a !== undefined) return readingOf(a, now);
+  }
+  // No sign-in here: the most worrying paced account stands in for it.
+  return ordered(m, now).find((r) => r.pace !== undefined && r.usedPct !== undefined);
+}
+
+/** Every account, the lead first, then most worrying first. */
+export function ordered(m: UsageModel, now: number, lead?: Reading): Reading[] {
+  const rs = m.accounts.map((a) => readingOf(a, now)).sort((x, y) => {
+    const [a1, a2] = concern(x);
+    const [b1, b2] = concern(y);
+    return a1 - b1 || a2 - b2 || x.account.label.localeCompare(y.account.label);
+  });
+  if (lead === undefined) return rs;
+  return [...rs.filter((r) => r.account.id === lead.account.id), ...rs.filter((r) => r.account.id !== lead.account.id)];
+}
+
+/** "alice@example.com" as "alice": the short form a line has room for. */
+export function shortName(label: string): string {
+  const at = label.indexOf("@");
+  return at > 0 ? label.slice(0, at) : label;
+}
+
+export const BAR_CELLS = 6;
+export const MARK = "┃";
+
+/** The used share in cells, with the expected mark where the budget puts use now: ▰▰▰┃▰▰▱ is 86% used, 44% expected.
+ * Only an empty account fills every cell and only an unused one none, and the mark falls on the side of the fill the
+ * numbers do: before the fill's end when more is used than expected, after it when less. */
+export function usedBar(usedPct: number, expectedPct?: number, cells: number = BAR_CELLS): string {
+  const used = Math.max(0, Math.min(100, usedPct));
+  let k = Math.round((used / 100) * cells);
+  if (used > 0 && used < 100) k = Math.max(1, Math.min(cells - 1, k));
+  let t = -1;
+  if (expectedPct !== undefined) {
+    const e = Math.max(0, Math.min(100, expectedPct));
+    t = Math.round((e / 100) * cells);
+    if (used > e) t = Math.min(t, k - 1);
+    // Under pace by half a cell or more keeps a visible gap before the tick, so the bar cannot read as on pace.
+    else if (used < e) t = Math.max(t, e - used >= 50 / cells ? k + 1 : k);
+    t = Math.max(0, Math.min(cells, t));
+  }
+  let s = "";
+  for (let i = 0; i <= cells; i++) {
+    if (i === t) s += MARK;
+    if (i < cells) s += i < k ? "▰" : "▱";
+  }
+  return s;
+}
+
+/** "86% used". */
+export function usedText(usedPct: number): string {
+  return `${round(usedPct)}% used`;
+}
+
+/** "44% expected by now". */
+export function expectedText(expectedPct: number): string {
+  return `${round(expectedPct)}% expected by now`;
+}
+
+/** " (4% left)" for the account a reader is told to use when little is left, so "96% used" cannot read as calm. */
+export function roomText(usedPct: number): string {
+  const left = 100 - Math.round(usedPct);
+  return left > 0 && left < 15 ? ` (${String(left)}% left)` : "";
+}
+
+/** "86% used, 44% expected by now" — or "86% used" with no budget; `picked` adds the room left ("96% used (4% left)"). */
+export function usedLine(r: Facts, picked = false): string {
+  if (r.usedPct === undefined) return "";
+  const used = `${usedText(r.usedPct)}${picked ? roomText(r.usedPct) : ""}`;
+  return r.expectedPct === undefined || r.state === STATE_WORD.empty ? used : `${used}, ${expectedText(r.expectedPct)}`;
+}
+
+/** "~4h to empty" (the item's room), from the projection: a duration to a guess, never the bare state word "empty". */
+export function emptyIn(r: Facts, now: number): string | undefined {
+  return r.emptyAt === undefined ? undefined : r.emptyAt <= now ? "empty now" : `${roughly(r.emptyAt - now)} to empty`;
+}
+
+const QUARTER = 15 * 60_000;
+
+/** "~Mon 20:15Z": a projection, rounded to the quarter hour so it does not look exact. */
+export function estimateClock(at: number): string {
+  return `~${utcClock(Math.round(at / QUARTER) * QUARTER)}`;
+}
+
+/** "in ~8h" — how long until `at`. */
+export function inRough(at: number, now: number): string {
+  return `in ${roughly(Math.max(0, at - now))}`;
+}
+
+/** "~4h to empty, est. Mon 20:15Z · resets in ~5d"; with no projection "resets Tue 00:00Z (in ~8h)". */
+export function whenLine(r: Facts, now: number): string {
+  const reset = r.resetsAt === undefined ? undefined : `resets ${utcClock(r.resetsAt)}`;
+  if (r.emptyAt !== undefined) {
+    const later = r.resetsAt === undefined ? undefined : `resets ${inRough(r.resetsAt, now)}`;
+    return [`${emptyIn(r, now) ?? ""}, est. ${estimateClock(r.emptyAt).slice(1)}`, later].filter((x) => x !== undefined).join(" · ");
+  }
+  if (reset === undefined || r.resetsAt === undefined) return "";
+  return `${reset} (${inRough(r.resetsAt, now)})`;
+}
+
+/** The short form for a line with many accounts: "~4h to empty", else "resets in ~8h". */
+export function whenShort(r: Facts, now: number): string | undefined {
+  return emptyIn(r, now) ?? (r.resetsAt === undefined ? undefined : `resets ${inRough(r.resetsAt, now)}`);
+}
+
+/** "3.3%/h now" (the recent rate) or "1.3%/h avg" (the period's average): which one a projection rests on. */
+export function rateWords(r: Facts): string | undefined {
+  if (r.ratePctPerHour === undefined || r.ratePctPerHour <= 0) return undefined;
+  return `${String(Math.round(r.ratePctPerHour * 10) / 10)}%/h ${r.rateIsAverage === true ? "avg" : "now"}`;
+}
+
+/** "5h limit full, frees in ~2h". */
+export function blockedWords(r: Reading, now: number): string | undefined {
+  const b = r.blockedBy;
+  if (b === undefined) return undefined;
+  return `${b.window} limit full${b.resetsAt === undefined ? "" : `, frees in ${roughly(Math.max(0, b.resetsAt - now))}`}`;
+}
+
+/** "Claude · alice" — the account as a heading. */
+export function accountName(r: Reading): string {
+  return `${TOOL_NAME[r.account.tool]} ${shortName(r.account.label)}`;
+}
+
+/** The legend for the mark and the budget behind it, the same on every surface that draws the mark. */
+export const BUDGET = "expected by now: Claude paced to 5 of 7 days, Codex 7 of 7";
+export const LEGEND = `${MARK} ${BUDGET}`;
