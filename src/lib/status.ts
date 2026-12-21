@@ -1,7 +1,7 @@
 // The BeagleTerm status bar (`--status`): one short item per view, owned by the calling terminal process, which
 // BeagleTerm drops when that process exits. A view sets it on each refresh and clears it when it stops.
 //
-//   beaglectl status set <key> <text> [--title <tooltip>] [--tone ok|warn|bad|info] [--click <command>]
+//   beaglectl status set <key> <text> [--title <tooltip>] [--tone ok|warn|bad|info] [--click <command>] [--rich <json>]
 //   beaglectl status clear <key>
 //
 // Older beaglectl builds have a `status` verb too (the terminal's cwd, git and running state) that takes no
@@ -18,6 +18,54 @@ export interface StatusItem {
   readonly title?: string;
   readonly tone?: StatusTone;
   readonly click?: string;
+  /** Sent only to a BeagleTerm that advertises `status.items.rich`; an older one gets text, title and tone. */
+  readonly rich?: StatusRich;
+}
+
+/** A value out of a maximum, drawn as a small bar. */
+export interface StatusMeter { readonly value: number; readonly max: number }
+
+/** One part of a segmented item, with its own tone, tooltip and click. */
+export interface StatusSegment {
+  readonly text: string;
+  readonly tone?: StatusTone;
+  readonly title?: string;
+  readonly click?: string;
+  readonly icon?: string;
+  readonly meter?: StatusMeter;
+}
+
+export interface StatusTooltipRow { readonly label: string; readonly value?: string; readonly tone?: StatusTone; readonly meter?: StatusMeter }
+export interface StatusTooltipSection { readonly heading?: string; readonly rows?: readonly StatusTooltipRow[]; readonly note?: string }
+
+/** BeagleTerm's rich status item (docs/features/status-items.md, "Rich items" in BeagleTerm). */
+export interface StatusRich {
+  readonly icon?: string;
+  readonly short?: string;
+  readonly long?: string;
+  readonly meter?: StatusMeter;
+  readonly segments?: readonly StatusSegment[];
+  readonly tooltip?: readonly StatusTooltipSection[];
+}
+
+/** The feature `beaglectl capabilities --json` reports when the window renders rich items. */
+export const RICH_FEATURE = "status.items.rich";
+
+/** Whether `capabilities --json` says this BeagleTerm renders rich status items. */
+export function capabilitiesSayRich(code: number | null, stdout: string): boolean {
+  if (code !== 0) return false;
+  try {
+    const v = JSON.parse(stdout) as { features?: Record<string, unknown> };
+    return v.features?.[RICH_FEATURE] === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Ask beaglectl once whether its daemon renders rich status items. */
+export async function richStatusAvailable(): Promise<boolean> {
+  const r = await run(BEAGLECTL, ["capabilities", "--json"], { timeoutMs: 10_000 });
+  return capabilitiesSayRich(r.code, r.stdout);
 }
 
 /** Whether `beaglectl status --help` describes the status-bar verbs (and not the old terminal-status command). */
@@ -36,17 +84,19 @@ export function plainLine(markdown: string): string {
   return markdown.replace(/\*\*/g, "").replace(/\\(.)/g, "$1").replace(/\s*[\r\n]+\s*/g, " ").trim();
 }
 
-export function statusSetArgs(key: string, item: StatusItem): string[] {
+/** The `status set` call for `item`: its rich parts only when `rich` (the daemon advertised them), else plain. */
+export function statusSetArgs(key: string, item: StatusItem, rich = false): string[] {
   const args = ["status", "set", key, item.text];
   if (item.title !== undefined && item.title !== "") args.push("--title", item.title);
   if (item.tone !== undefined) args.push("--tone", item.tone);
   if (item.click !== undefined && item.click !== "") args.push("--click", item.click);
+  if (rich && item.rich !== undefined) args.push("--rich", JSON.stringify(item.rich));
   return args;
 }
 
 /** Set (or replace) this terminal's status item `key`. Returns the error text, or undefined. */
-export async function setStatus(key: string, item: StatusItem): Promise<string | undefined> {
-  const r = await run(BEAGLECTL, statusSetArgs(key, item), { timeoutMs: 20_000 });
+export async function setStatus(key: string, item: StatusItem, rich = false): Promise<string | undefined> {
+  const r = await run(BEAGLECTL, statusSetArgs(key, item, rich), { timeoutMs: 20_000 });
   return r.code === 0 ? undefined : (r.stderr.trim() || `beaglectl exited ${String(r.code)}`);
 }
 

@@ -126,6 +126,10 @@ fleet-queue --status --watch 30
   provider icon, then a `│` line per window with its bar, % left and reset, and the rate and ETA), wrapped at 60
   characters. BeagleTerm keeps a tooltip's line breaks but drops leading spaces and stops at 500 characters, so the
   accounts that do not fit are counted in a last line ("+7 more · click for the full table");
+- where BeagleTerm renders rich status items (`beaglectl capabilities` reports `status.items.rich`), ai-usage sends
+  one: a segment per account with its own tone, meter and tooltip, a formatted tooltip (the summary, then a section
+  per account with a row per window and the rate), and the narrow and wide lines as the short and long text the bar
+  picks by its room. An older BeagleTerm gets the plain item above;
 - `--status-width narrow|normal|wide|<n>` sets how much it shows (ai-usage; default `normal`, which fits BeagleTerm's
   80-character item). ai-usage shows per account a provider icon (`✻` Claude, `◎` Codex, `◆` agy, `◇` opencode), a
   five-cell bar of its tightest window (`▰▰▰▱▱` is about 60% used), what is left, and when it runs out at its current

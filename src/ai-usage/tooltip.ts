@@ -64,7 +64,8 @@ function accountBlock(a: AccountView, now: number): string[] {
 }
 
 /** "10 accounts on 7 hosts · 2 low · 1 runs out before its reset", then "1 host not read" when that will not fit. */
-export function summaryLine(m: UsageModel): string {
+/** The summary's parts: "10 accounts on 7 hosts", "2 low", "1 runs out before its reset", "1 host not read". */
+export function summaryParts(m: UsageModel): string[] {
   const readable = m.accounts.filter((a) => a.error === undefined && a.leftPct !== undefined);
   const low = readable.filter((a) => (a.leftPct ?? 100) < LOW).length;
   const out = readable.filter((a) => a.burn?.verdict === "out" && (a.leftPct ?? 0) > 0).length;
@@ -72,6 +73,11 @@ export function summaryLine(m: UsageModel): string {
   if (low > 0) parts.push(`${String(low)} low`);
   if (out > 0) parts.push(`${String(out)} run${out === 1 ? "s" : ""} out before ${out === 1 ? "its" : "their"} reset`);
   if (m.hostErrors.length > 0) parts.push(`${String(m.hostErrors.length)} host${m.hostErrors.length === 1 ? "" : "s"} not read`);
+  return parts;
+}
+
+export function summaryLine(m: UsageModel): string {
+  const parts = summaryParts(m);
   // Broken between parts, never inside one.
   const lines: string[] = [];
   for (const p of parts) {

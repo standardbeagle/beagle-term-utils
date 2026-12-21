@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { plainLine, statusHelpSupportsSet, statusSetArgs, toneOf } from "./status.ts";
+import { capabilitiesSayRich, plainLine, statusHelpSupportsSet, statusSetArgs, toneOf } from "./status.ts";
 import { statusItem, type ViewSpec } from "./view.ts";
 import { html } from "./html.ts";
 
@@ -66,4 +66,22 @@ test("a view's status item: plain line, detail as tooltip ending in what a click
   assert.equal(statusItem(spec, { left: 0, broken: false }, "", 0, undefined).tone, "bad");
   assert.equal(statusItem(spec, { left: 50, broken: false }, "", 0, 60).tone, "warn", "--alert moves the threshold");
   assert.equal(statusItem(spec, { left: 50, broken: true }, "", 0, undefined).tone, "warn");
+});
+
+test("rich parts go only to a BeagleTerm that advertises status.items.rich; an older one gets the plain item", () => {
+  const item = { text: "line", title: "plain tooltip", tone: "ok" as const, rich: { segments: [{ text: "a", tone: "bad" as const }], tooltip: [{ heading: "h" }] } };
+  assert.deepEqual(statusSetArgs("k", item), ["status", "set", "k", "line", "--title", "plain tooltip", "--tone", "ok"]);
+  const args = statusSetArgs("k", item, true);
+  assert.deepEqual(args.slice(0, 8), ["status", "set", "k", "line", "--title", "plain tooltip", "--tone", "ok"]);
+  assert.equal(args[8], "--rich");
+  assert.deepEqual(JSON.parse(args[9] ?? ""), item.rich);
+  assert.deepEqual(statusSetArgs("k", { text: "line" }, true), ["status", "set", "k", "line"]);
+});
+
+test("capabilities say rich only when the feature is true", () => {
+  assert.equal(capabilitiesSayRich(0, JSON.stringify({ features: { "status.items.rich": true } })), true);
+  assert.equal(capabilitiesSayRich(0, JSON.stringify({ features: { "status.items.rich": false } })), false);
+  assert.equal(capabilitiesSayRich(0, JSON.stringify({ features: {} })), false);
+  assert.equal(capabilitiesSayRich(0, "not json"), false);
+  assert.equal(capabilitiesSayRich(1, JSON.stringify({ features: { "status.items.rich": true } })), false);
 });
