@@ -52,6 +52,9 @@ export interface ViewSpec<M> {
   /** The --status item's text for a width (--status-width: NARROW, NORMAL, WIDE or characters), plain text. Without
    * it the item shows the pinned line. */
   statusText?(model: M, now: number, width: number): string;
+  /** The --status item's whole tooltip, laid out by the view (used as given; BeagleTerm adds what a click does). Without
+   * it the tooltip is statusDetail's lines and the click. */
+  statusTooltip?(model: M, now: number): string;
   /** A tone the --status item takes at least, besides what the alerts say (ai-usage: an account running out). */
   statusTone?(model: M, now: number): StatusTone | undefined;
   /** The refresh could not read (all of) the data: the --status item is at least warn. */
@@ -203,7 +206,8 @@ export function statusItem<M>(spec: ViewSpec<M>, model: M, line: string, now: nu
   const detail = spec.statusDetail?.(model, now) ?? [spec.sub(model, now)];
   return {
     text: plainLine(line),
-    title: [...detail.map(plainLine), `click: open ${spec.name}`].filter((x) => x !== "").join("\n"),
+    title: spec.statusTooltip?.(model, now)
+      ?? [...detail.map(plainLine), `click: open ${spec.name}`].filter((x) => x !== "").join("\n"),
     tone: worseTone(toneOf(severities, spec.unreadable?.(model) ?? false), spec.statusTone?.(model, now)),
     click: `${spec.name} --open`,
   };
