@@ -61,3 +61,26 @@ export function toneOf(severities: readonly Severity[], unreadable: boolean): St
   if (severities.includes("warning") || unreadable) return "warn";
   return "ok";
 }
+
+/** `--status-width` presets: how much of a view the status item shows. NORMAL fits BeagleTerm's 80-character item. */
+export const NARROW = 0;
+export const NORMAL = 80;
+export const WIDE = Number.POSITIVE_INFINITY;
+
+/** `--status-width`: narrow, normal, wide, or a number of characters (at least 20). */
+export function parseStatusWidth(v: string): number | Error {
+  if (v === "narrow") return NARROW;
+  if (v === "normal") return NORMAL;
+  if (v === "wide") return WIDE;
+  const n = Number(v);
+  return v.trim() !== "" && Number.isInteger(n) && n >= 20
+    ? n
+    : new Error("--status-width takes narrow, normal, wide or a number of characters (at least 20)");
+}
+
+const RANK: Readonly<Record<StatusTone, number>> = { ok: 0, info: 0, warn: 1, bad: 2 };
+
+/** The worse of two tones. */
+export function worseTone(a: StatusTone, b: StatusTone | undefined): StatusTone {
+  return b !== undefined && RANK[b] > RANK[a] ? b : a;
+}

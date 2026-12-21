@@ -2,8 +2,10 @@ import { actionButton } from "../lib/actions.ts";
 import { choose, filterBar, toggle, token } from "../lib/filter.ts";
 import { mdText } from "../lib/pin.ts";
 import { bar, html, type Html, inTime, pill, type Tone } from "../lib/html.ts";
-import { clock, until } from "../lib/time.ts";
+import { clock, duration, until } from "../lib/time.ts";
+import { etaText } from "./burn.ts";
 import { type AccountView, leftOf, TOOL_NAME, TOOL_ORDER, type UsageModel } from "./model.ts";
+import { etaDetail } from "./status-line.ts";
 import type { Tool, UsageWindow } from "./probe.ts";
 
 export function toneOf(leftPct: number | undefined): Tone {
@@ -104,7 +106,10 @@ const LOW = 10;
 function accountRows(a: AccountView, now: number): Html {
   const status = a.error !== undefined ? pill("not read", "bad") : pill(a.leftPct === undefined ? "balance" : `${String(Math.round(a.leftPct))}% left`, toneOf(a.leftPct));
   const level = a.leftPct === undefined ? "unknown" : a.leftPct < LOW ? "low" : "ok";
-  return html`<tbody data-row data-f-host="${[...new Set(a.hosts.map(hostOf))].join(" ")}" data-f-level="${level}"><tr class="acct"><td colspan="4"><b>${a.label}</b> ${a.plan === undefined ? "" : html`<span class="muted">${a.plan}</span>`} ${status}
+  const eta = etaText(a.burn, now);
+  const rate = a.burn === undefined ? "" : `${String(Math.round(a.burn.pctPerHour * 10) / 10)}%/h over the last ${duration(a.burn.spanMs)}`;
+  const etaPill = eta === "" || (a.leftPct ?? 0) <= 0 ? "" : html`<span title="${rate}">${pill(eta, eta === "ok to reset" ? "ok" : "warn")}</span>`;
+  return html`<tbody data-row data-f-host="${[...new Set(a.hosts.map(hostOf))].join(" ")}" data-f-level="${level}"><tr class="acct"><td colspan="4"><b>${a.label}</b> ${a.plan === undefined ? "" : html`<span class="muted">${a.plan}</span>`} ${status} ${etaPill}
 <span class="muted">· ${hostsText(a.hosts)}</span>
 ${a.error === undefined ? "" : html`<div class="err">${a.error}</div>`}</td></tr>
 ${a.windows.map((w) => windowCells(w, now))}</tbody>`;
@@ -211,6 +216,7 @@ export function statusDetail(m: UsageModel, now: number): string[] {
     lines.push(`low: ${TOOL_NAME[a.tool]} ${a.label} ${a.binding === undefined ? "" : windowText(a.binding, now)}`.trimEnd());
   }
   if (low.length > 3) lines.push(`… and ${String(low.length - 3)} more low`);
+  lines.push(...etaDetail(m, now).slice(0, 3));
   if (m.hostErrors.length > 0) lines.push(`not read: ${m.hostErrors.map((e) => e.host).join(", ")}`);
   return lines.length === 0 ? ["no accounts read"] : lines;
 }

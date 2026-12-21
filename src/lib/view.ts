@@ -26,7 +26,9 @@ import { latestFile, readLatest, writeLatest } from "./latest.ts";
 import { Alerter } from "./notice.ts";
 import { type Flash, pageHtml, type PanelData, panelData } from "./page.ts";
 import { pinLine } from "./pin.ts";
-import { clearStatus, plainLine, setStatus, statusAvailable, type StatusItem, toneOf } from "./status.ts";
+import {
+  clearStatus, NORMAL, parseStatusWidth, plainLine, setStatus, statusAvailable, type StatusItem, type StatusTone, toneOf, worseTone,
+} from "./status.ts";
 import { clock } from "./time.ts";
 
 export interface ViewSpec<M> {
@@ -47,6 +49,11 @@ export interface ViewSpec<M> {
   pin(model: M, now: number): string;
   /** A few lines of detail for the --status item's tooltip (default: the panel's subtitle). */
   statusDetail?(model: M, now: number): readonly string[];
+  /** The --status item's text for a width (--status-width: NARROW, NORMAL, WIDE or characters), plain text. Without
+   * it the item shows the pinned line. */
+  statusText?(model: M, now: number, width: number): string;
+  /** A tone the --status item takes at least, besides what the alerts say (ai-usage: an account running out). */
+  statusTone?(model: M, now: number): StatusTone | undefined;
   /** The refresh could not read (all of) the data: the --status item is at least warn. */
   unreadable?(model: M): boolean;
   /** Watching inside BeagleTerm, what to raise as notices. `--alert <n>` sets the threshold the view reads. */
@@ -84,6 +91,8 @@ export interface ViewArgs {
   readonly alertThreshold: number | undefined;
   /** Opened from the status item: start from the latest model, watch, and stop when the panel is closed. */
   readonly open: boolean;
+  /** --status-width, in characters (NARROW for the worst item only, WIDE for everything). */
+  readonly statusWidth: number;
 }
 
 export function parseViewArgs(argv: readonly string[], defaultIntervalS: number): ViewArgs | Error {
@@ -97,6 +106,7 @@ export function parseViewArgs(argv: readonly string[], defaultIntervalS: number)
         pin: { type: "boolean", default: false },
         status: { type: "boolean", default: false },
         open: { type: "boolean", default: false },
+        "status-width": { type: "string" },
         watch: { type: "boolean", default: false },
         alert: { type: "string" },
         "no-alerts": { type: "boolean", default: false },
@@ -124,6 +134,13 @@ export function parseViewArgs(argv: readonly string[], defaultIntervalS: number)
     watchS = first === undefined ? defaultIntervalS : Number(first);
     if (!Number.isFinite(watchS) || watchS < 5) return new Error("--watch takes a number of seconds, at least 5");
   }
+  let statusWidth = NORMAL;
+  if (parsed.values["status-width"] !== undefined) {
+    if (!parsed.values.status) return new Error("--status-width goes with --status");
+    const w = parseStatusWidth(parsed.values["status-width"]);
+    if (w instanceof Error) return w;
+    statusWidth = w;
+  }
   let alertThreshold: number | undefined;
   if (parsed.values.alert !== undefined) {
     alertThreshold = Number(parsed.values.alert);
@@ -140,6 +157,7 @@ export function parseViewArgs(argv: readonly string[], defaultIntervalS: number)
     alerts: !parsed.values["no-alerts"],
     alertThreshold,
     open: parsed.values.open,
+    statusWidth,
   };
 }
 
@@ -186,7 +204,7 @@ export function statusItem<M>(spec: ViewSpec<M>, model: M, line: string, now: nu
   return {
     text: plainLine(line),
     title: [...detail.map(plainLine), `click: open ${spec.name}`].filter((x) => x !== "").join("\n"),
-    tone: toneOf(severities, spec.unreadable?.(model) ?? false),
+    tone: worseTone(toneOf(severities, spec.unreadable?.(model) ?? false), spec.statusTone?.(model, now)),
     click: `${spec.name} --open`,
   };
 }
@@ -231,7 +249,8 @@ export async function runView<M>(spec: ViewSpec<M>, argv: readonly string[]): Pr
     if (args.status) {
       if (model === undefined) return undefined;
       const now = Date.now();
-      const err = await setStatus(spec.name, statusItem(spec, model, pinLine(data.pin ?? "", data.live, now), now, args.alertThreshold));
+      const text = spec.statusText === undefined ? data.pin ?? "" : spec.statusText(model, now, args.statusWidth);
+      const err = await setStatus(spec.name, statusItem(spec, model, pinLine(text, data.live, now), now, args.alertThreshold));
       return err === undefined ? undefined : `the status item could not be set: ${err}`;
     }
     if (args.pin) {
