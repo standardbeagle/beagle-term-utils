@@ -19,6 +19,7 @@
 import { type Burn } from "./burn.ts";
 import { leftOf, type AccountView, type UsageModel } from "./model.ts";
 import type { Tool, UsageWindow } from "./probe.ts";
+import { BUDGET, paceFacts, rateWords, STATE_WORD, usedLine, whenLine } from "./words.ts";
 
 const H = 3_600_000;
 export const WEEK_MS = 168 * H;
@@ -175,23 +176,20 @@ export function utcClock(at: number): string {
   return `${day} ${hm}Z`;
 }
 
-const round = (x: number): string => String(Math.round(x));
-
-/** One account's pace in a line: "over pace · 80% used, pace 43% · runs dry ~Mon 19:55Z (5/7 point Thu 11:00Z)". */
-export function paceLine(p: AccountPace): string {
-  const w = p.pace;
-  if (w === undefined) return `pace unknown${p.why === undefined ? "" : ` (${p.why})`}`;
-  const what = p.state === "empty" ? "used up" : `${p.state} pace`;
-  const point = p.tool === "claude" ? "5/7 point" : "reset";
-  const dry = w.dryAt === undefined || p.state === "empty" ? "" : ` · runs dry ~${utcClock(w.dryAt)}${w.drysEarly ? ` (${point} ${utcClock(w.deadline)})` : ""}`;
-  const rate = w.ratePctPerHour === undefined ? "" : ` · ${String(Math.round(w.ratePctPerHour * 10) / 10)}%/h${w.rateFrom === "period" ? " avg" : ""}`;
-  return `${what} · ${round(w.usedPct)}% used, pace ${round(w.linePct)}%${rate}${dry} · resets ${utcClock(w.resetsAt)}${p.blocked && p.state !== "empty" ? " · blocked now" : ""}`;
+/** One account's pace in a line, in the words every surface uses (words.ts):
+ * "over pace · 86% used, 44% expected by now · empty ~Mon 20:14Z (in ~4h), 5d before reset Sat 11:00Z · 3.3%/h". */
+export function paceLine(p: AccountPace, now: number): string {
+  if (p.pace === undefined) return `${STATE_WORD.unknown}${p.why === undefined ? "" : ` (${p.why})`}`;
+  const f = paceFacts(p);
+  const parts = [f.state, usedLine(f), whenLine(f, now), rateWords(f), p.blocked && p.state !== "empty" ? "a shorter limit is full now" : undefined];
+  return parts.filter((x) => x !== undefined && x !== "").join(" · ");
 }
 
-/** The report as text: the choice first, then one line per account. */
+/** The report as text: the choice first, with the facts that make it, then one line per account. */
 export function paceText(r: PaceReport, name: (id: string) => string): string {
-  const head = r.pick !== undefined
-    ? `use ${name(r.pick)}: resets soonest with room under its pace`
+  const pick = r.accounts.find((p) => p.id === r.pick);
+  const head = pick !== undefined
+    ? `use ${name(pick.id)} · ${[paceFacts(pick)].map((f) => [f.state, usedLine(f, true), whenLine(f, r.at)].filter((x) => x !== undefined && x !== "").join(" · "))[0] ?? ""} · the soonest reset with room under its pace`
     : `over pace: no Claude account has room${r.fallback === undefined ? "" : `; if one must start, ${name(r.fallback)}`}`;
-  return [head, ...r.accounts.map((p) => `${p.tool} ${name(p.id)}: ${paceLine(p)}`)].join("\n");
+  return [head, ...r.accounts.map((p) => `${p.tool} ${name(p.id)}: ${paceLine(p, r.at)}`), BUDGET].join("\n");
 }

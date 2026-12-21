@@ -6,7 +6,7 @@ import { DEFAULT_LOW_PERCENT, usageAlerts } from "./alerts.ts";
 import { collect } from "./collect.ts";
 import { parseLatest } from "./model.ts";
 import { brief, pinSummary, renderBody, renderText, statusDetail, subText } from "./render.ts";
-import { burnTone, statusText } from "./status-line.ts";
+import { statusText, statusTone } from "./status-line.ts";
 import { statusTooltip } from "./tooltip.ts";
 import { statusRich } from "./status-rich.ts";
 
@@ -29,11 +29,12 @@ const USAGE = `ai-usage — what is left on every AI account the fleet is signed
   ai-usage --open         the full view at once from the last reading any ai-usage made (the --status watcher's),
                           then refreshed and kept up to date until you close its panel (q stops it too)
 
-Watching in BeagleTerm, an account below 10% left raises a notice (Inbox, phone), once, again if it runs out,
-and it turns into "back to N% left" when the account resets: --alert <percent> changes the 10, --no-alerts turns
-them off.
+Watching in BeagleTerm, an account over 90% used raises a notice (Inbox, phone), once, again when it is empty,
+and it turns into "down to N% used" when the account resets. --alert <percent> sets the room left that raises
+it (default 10), --no-alerts turns them off. A paced account whose week reads is left to the pace notice until it
+is empty.
 
-Over pace: an account projected to run dry an hour or more before its budget allows (Claude: 5/7 of its week;
+Over pace: an account projected empty an hour or more before its budget allows (Claude: 5/7 of its week;
 Codex: the whole week) raises one notice, hours ahead, and "back on pace" when it is. \`ai-usage pace\` says which
 Claude account a new session should use (ai-usage pace --help).
 
@@ -57,7 +58,8 @@ process.exitCode = argv[0] === "pace" ? await paceMain(argv.slice(1)) : await ru
     statusText,
     statusTooltip,
     statusRich,
-    statusTone: burnTone,
+    statusTone,
+    statusToneOwn: true,
     unreadable: (m) => m.hostErrors.length > 0,
     act,
     alerts: { defaultThreshold: DEFAULT_LOW_PERCENT, read: usageAlerts },

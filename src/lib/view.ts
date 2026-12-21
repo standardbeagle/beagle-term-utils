@@ -59,8 +59,11 @@ export interface ViewSpec<M> {
   /** The --status item's whole tooltip, laid out by the view (used as given; BeagleTerm adds what a click does). Without
    * it the tooltip is statusDetail's lines and the click. */
   statusTooltip?(model: M, now: number): string;
-  /** A tone the --status item takes at least, besides what the alerts say (ai-usage: an account running out). */
+  /** A tone the --status item takes at least, besides what the alerts say. */
   statusTone?(model: M, now: number): StatusTone | undefined;
+  /** The --status item's dot is statusTone's alone, not the alerts' or unreadable's: for a view whose item speaks for
+   * one thing (ai-usage: the account this host uses), so the dot and the words agree. The alerts still raise notices. */
+  readonly statusToneOwn?: boolean;
   /** The refresh could not read (all of) the data: the --status item is at least warn. */
   unreadable?(model: M): boolean;
   /** Watching inside BeagleTerm, what to raise as notices. `--alert <n>` sets the threshold the view reads. */
@@ -201,6 +204,10 @@ class Waker {
 /** After this long a collection is said to be under way ("refreshing…"); a quicker one is not worth a post. */
 const SLOW_COLLECT_MS = 1500;
 
+function optTone(tone: StatusTone | undefined): { tone?: StatusTone } {
+  return tone === undefined ? {} : { tone };
+}
+
 /** The --status item for a model: the pinned line as plain text, its tone from what the view would alert on, a few
  * lines of detail as its tooltip, and a click that opens the full view. */
 export function statusItem<M>(spec: ViewSpec<M>, model: M, line: string, now: number, threshold: number | undefined,
@@ -213,7 +220,9 @@ export function statusItem<M>(spec: ViewSpec<M>, model: M, line: string, now: nu
     text: plainLine(line),
     title: spec.statusTooltip?.(model, now)
       ?? [...detail.map(plainLine), `click: open ${spec.name}`].filter((x) => x !== "").join("\n"),
-    tone: worseTone(toneOf(severities, spec.unreadable?.(model) ?? false), spec.statusTone?.(model, now)),
+    ...optTone(spec.statusToneOwn === true
+      ? spec.statusTone?.(model, now)
+      : worseTone(toneOf(severities, spec.unreadable?.(model) ?? false), spec.statusTone?.(model, now))),
     click: `${spec.name} --open`,
     ...(spec.statusRich === undefined ? {} : { rich: spec.statusRich(model, now, width) }),
   };
@@ -262,7 +271,10 @@ export async function runView<M>(spec: ViewSpec<M>, argv: readonly string[]): Pr
       if (model === undefined) return undefined;
       const now = Date.now();
       const text = spec.statusText === undefined ? data.pin ?? "" : spec.statusText(model, now, args.statusWidth);
-      const item = statusItem(spec, model, pinLine(text, data.live, now), now, args.alertThreshold, args.statusWidth);
+      // A view with its own tooltip says when it read there, and the bar's 260 px are the account's, not a clock's.
+      const live = data.live;
+      const line = spec.statusTooltip !== undefined && live.mode === "watch" ? `${live.refreshing === true ? "↻ " : ""}${text}` : pinLine(text, live, now);
+      const item = statusItem(spec, model, line, now, args.alertThreshold, args.statusWidth);
       const err = await setStatus(spec.name, item, rich);
       return err === undefined ? undefined : `the status item could not be set: ${err}`;
     }

@@ -2,105 +2,114 @@
 //
 // BeagleTerm shows it as the button's native `title` (StatusItems.svelte), under the item's own text and above "Click
 // to run in a new terminal: …". What reaches it is the daemon's `StatusItemText.Title`: line breaks and blank lines
-// kept, but every run of whitespace on a line collapsed and leading whitespace dropped (no-break spaces included), and
-// the whole cut at MAX_TITLE characters. A native tooltip has no bold or colour either. So the hierarchy is made of what
-// survives: a one-line summary, then one block per account (worst first) whose heading carries the provider icon and
-// whose detail lines hang off a "│" rule, blank lines between blocks, every line wrapped at WRAP by us. Blocks that do
-// not fit the budget are counted in a last line instead of being cut mid-line by the daemon.
+// kept, every run of whitespace on a line collapsed and leading whitespace dropped, the whole cut at MAX_TITLE
+// characters. A native tooltip has no bold, colour or size, so the hierarchy is made of lines:
+//
+//   ✻ Claude alice · max 20x · hub (here), box1          the account this host uses, as a heading
+//   Over pace: 86% used, 44% expected by now             one status line
+//   Empty ~Mon 20:14Z (in ~4h), 5d before reset …        one detail line: when, and the rate
+//
+//   Other accounts                                       then one line each, most worrying first
+//   ✻ bob: on pace · 96% used · lasts to reset Tue 00:00Z
+//   …
+//   Expected by now: Claude's week budgeted over 5 of its 7 days, Codex's over all 7.
+//
+// Every word comes from words.ts, the vocabulary the item, `ai-usage pace`, the alert and the table share.
 
-import { etaText, rateText } from "./burn.ts";
-import { leftOf, TOOL_NAME, type AccountView, type UsageModel } from "./model.ts";
-import type { UsageWindow } from "./probe.ts";
-import { ICON, textWidth, usageBar, worstFirst } from "./status-line.ts";
-import { until } from "../lib/time.ts";
+import { TOOL_NAME, TOOL_ORDER, type UsageModel } from "./model.ts";
+import { paceReport, utcClock } from "./pace.ts";
+import { ICON, PROVIDER, textWidth } from "./status-line.ts";
+import { blockedWords, leadOf, LEGEND, ordered, type Reading, rateWords, roomText, shortName, usedLine, whenLine, whenShort } from "./words.ts";
 
-export const WRAP = 60;
+export const WRAP = 72;
 /** The daemon's tooltip bound (StatusItemText.MaxTitleChars), in UTF-16 units as both sides count. */
 export const MAX_TITLE = 500;
-const RULE = "│ ";
-/** Under this much left an account is "low", as for the alerts' default. */
-const LOW = 10;
 
-/** `text` broken at spaces into lines of at most `width`; a continuation keeps the line's "│ " rule. */
+/** `text` broken at spaces into lines of at most `width`. */
 export function wrap(text: string, width: number = WRAP): string[] {
-  const lead = text.startsWith(RULE) ? RULE : "";
-  const words = text.slice(lead.length).split(" ").filter((w) => w !== "");
+  const words = text.split(" ").filter((w) => w !== "");
   const lines: string[] = [];
-  let line = lead;
+  let line = "";
   for (const w of words) {
-    const next = line === lead ? `${lead}${w}` : `${line} ${w}`;
-    if (textWidth(next) > width && line !== lead) {
+    const next = line === "" ? w : `${line} ${w}`;
+    if (textWidth(next) > width && line !== "") {
       lines.push(line);
-      line = `${lead}${w}`;
+      line = w;
     } else {
       line = next;
     }
   }
-  if (line !== lead) lines.push(line);
+  if (line !== "") lines.push(line);
   return lines;
 }
 
-function windowLine(w: UsageWindow, now: number): string {
-  const left = leftOf(w);
-  const parts = [left === undefined ? w.name : `${w.name} ${usageBar(left)} ${String(Math.round(left))}% left`];
-  if (w.remaining !== undefined) parts.push(w.remaining);
-  if (w.resetsAt !== undefined) parts.push(`resets ${until(w.resetsAt, now)}`);
-  return `${RULE}${parts.join(" · ")}`;
+/** "hub (here), box1" — where it is signed in, this host marked. */
+export function placesText(r: Reading, here: string | undefined, max = 3): string {
+  const hosts = [...new Set(r.account.hosts.map((h) => h.split(" ")[0] ?? h))];
+  const sorted = [...hosts.filter((h) => h === here), ...hosts.filter((h) => h !== here)];
+  const shown = sorted.slice(0, max).map((h) => (h === here ? `${h} (here)` : h));
+  return `${shown.join(", ")}${sorted.length > max ? ` +${String(sorted.length - max)}` : ""}`;
 }
 
-function accountBlock(a: AccountView, now: number): string[] {
-  const lines = [`${ICON[a.tool]} ${TOOL_NAME[a.tool]} · ${a.label}${a.plan === undefined ? "" : ` (${a.plan})`}`];
-  if (a.error !== undefined) {
-    lines.push(`${RULE}! ${a.error}`);
-    return lines;
-  }
-  for (const w of a.windows) lines.push(windowLine(w, now));
-  const eta = etaText(a.burn, now);
-  if (eta !== "" && a.burn !== undefined && (a.leftPct ?? 0) > 0) {
-    const rate = rateText(a.burn);
-    lines.push(`${RULE}${eta}${rate === eta ? "" : ` · ${rate}`}`);
-  }
-  return lines;
+/** The lead account's block: heading, status line, detail line. */
+export function leadBlock(r: Reading, now: number, here: string | undefined): string[] {
+  const a = r.account;
+  const heading = `${ICON[a.tool]} ${TOOL_NAME[a.tool]} ${shortName(a.label)}${a.plan === undefined ? "" : ` · ${a.plan}`} · ${placesText(r, here)}`;
+  if (r.error !== undefined) return [heading, `Not read: ${r.error}`];
+  const used = usedLine(r);
+  const status = [r.state === undefined ? used : `${r.state}${used === "" ? "" : ` · ${used}`}`, rateWords(r)]
+    .filter((x) => x !== undefined && x !== "").join(" · ");
+  const detail = [whenLine(r, now), blockedWords(r, now)].filter((x) => x !== undefined && x !== "").join(" · ");
+  return [heading, status, ...(detail === "" ? [] : [detail])];
 }
 
-/** "10 accounts on 7 hosts · 2 low · 1 runs out before its reset", then "1 host not read" when that will not fit. */
-/** The summary's parts: "10 accounts on 7 hosts", "2 low", "1 runs out before its reset", "1 host not read". */
-export function summaryParts(m: UsageModel): string[] {
-  const readable = m.accounts.filter((a) => a.error === undefined && a.leftPct !== undefined);
-  const low = readable.filter((a) => (a.leftPct ?? 100) < LOW).length;
-  const out = readable.filter((a) => a.burn?.verdict === "out" && (a.leftPct ?? 0) > 0).length;
-  const parts = [`${String(m.accounts.length)} account${m.accounts.length === 1 ? "" : "s"} on ${String(m.hostsProbed)} host${m.hostsProbed === 1 ? "" : "s"}`];
-  if (low > 0) parts.push(`${String(low)} low`);
-  if (out > 0) parts.push(`${String(out)} run${out === 1 ? "s" : ""} out before ${out === 1 ? "its" : "their"} reset`);
-  if (m.hostErrors.length > 0) parts.push(`${String(m.hostErrors.length)} host${m.hostErrors.length === 1 ? "" : "s"} not read`);
-  return parts;
+/** Another account as who and what: "✻ Claude bob (use next)" and "on pace · 96% used (4% left) · resets in ~8h". */
+export function otherParts(r: Reading, now: number, next = false): { who: string; what: string } {
+  const a = r.account;
+  const who = `${ICON[a.tool]} ${PROVIDER[a.tool]} ${shortName(a.label)}${next ? " (use next)" : ""}`;
+  if (r.error !== undefined) return { who, what: "not read" };
+  if (r.usedPct === undefined) return { who, what: "no usage reported" };
+  const window = r.pace === undefined && r.window !== undefined ? ` (${r.window})` : "";
+  const room = next ? roomText(r.usedPct) : "";
+  const parts = [r.state, `${String(Math.round(r.usedPct))}% used${room}${window}`, whenShort(r, now)];
+  return { who, what: parts.filter((x) => x !== undefined).join(" · ") };
 }
 
-export function summaryLine(m: UsageModel): string {
-  const parts = summaryParts(m);
-  // Broken between parts, never inside one.
-  const lines: string[] = [];
-  for (const p of parts) {
-    const last = lines.at(-1);
-    if (last !== undefined && textWidth(`${last} · ${p}`) <= WRAP) lines[lines.length - 1] = `${last} · ${p}`;
-    else lines.push(p);
-  }
-  return lines.join("\n");
+/** Another account in one line: "✻ Claude bob (use next) · on pace · 96% used (4% left) · resets in ~8h". */
+export function otherLine(r: Reading, now: number, next = false): string {
+  const { who, what } = otherParts(r, now, next);
+  return `${who} · ${what}`;
+}
+
+/** The other accounts, the one `ai-usage pace` would use next first, then the most worrying. */
+export function othersOf(m: UsageModel, now: number, lead: Reading | undefined): { r: Reading; next: boolean }[] {
+  const rank = (r: Reading): number => TOOL_ORDER.indexOf(r.account.tool);
+  const rest = ordered(m, now, lead).filter((r) => r.account.id !== lead?.account.id).sort((x, y) => rank(x) - rank(y));
+  const pick = paceReport(m, now).pick;
+  const first = pick === lead?.account.id ? undefined : rest.find((r) => r.account.id === pick);
+  return [...(first === undefined ? [] : [{ r: first, next: true }]), ...rest.filter((r) => r !== first).map((r) => ({ r, next: false }))];
 }
 
 export function statusTooltip(m: UsageModel, now: number, max: number = MAX_TITLE): string {
-  const readable = worstFirst(m.accounts.filter((a) => a.error === undefined && a.leftPct !== undefined));
-  const rest = m.accounts.filter((a) => !readable.includes(a));
-  const blocks = [...readable, ...rest].map((a) => accountBlock(a, now));
-  if (m.hostErrors.length > 0) blocks.push(["Not read", ...m.hostErrors.map((e) => `${RULE}${e.host}: ${e.error}`)]);
-  const texts = blocks.map((b) => b.flatMap((l) => wrap(l)).join("\n"));
-  let out = summaryLine(m);
-  for (const [i, t] of texts.entries()) {
-    const left = texts.length - i - 1;
-    const more = left === 0 ? "" : `\n\n+${String(left)} more · click for the full table`;
-    const fits = (out + "\n\n" + t + more).length <= max;
-    if (!fits) return `${out}\n\n+${String(texts.length - i)} more · click for the full table`;
-    out += `\n\n${t}`;
+  const lead = leadOf(m, now);
+  const rest = othersOf(m, now, lead);
+  const paced = (lead?.pace !== undefined ? 1 : 0) + rest.filter(({ r }) => r.pace !== undefined && r.usedPct !== undefined).length > 0;
+  const notRead = m.hostErrors.length === 0 ? "" : ` · ${m.hostErrors.map((e) => e.host).join(", ")} not read`;
+  const more = (left: number): string => (left > 0 ? ` · +${String(left)} more in the table` : "");
+  const tail = (left: number): string[] => [...(paced ? [LEGEND] : []), `as of ${utcClock(m.at)}${notRead}${more(left)}`];
+  const head = lead === undefined ? ["No account read"] : leadBlock(lead, now, m.here);
+  const others = rest.map(({ r, next }) => otherLine(r, now, next));
+  const render = (n: number): string => {
+    const shown = others.slice(0, n);
+    const blocks = [head.flatMap((l) => wrap(l)).join("\n")];
+    if (shown.length > 0) blocks.push(["Other accounts", ...shown.flatMap((l) => wrap(l))].join("\n"));
+    const t = tail(others.length - n);
+    if (t.length > 0) blocks.push(t.flatMap((l) => wrap(l)).join("\n"));
+    return blocks.join("\n\n");
+  };
+  for (let n = others.length; n > 0; n--) {
+    const t = render(n);
+    if (t.length <= max) return t;
   }
-  return out;
+  return render(0);
 }
