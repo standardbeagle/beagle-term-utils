@@ -132,22 +132,25 @@ fleet-queue --status --watch 30
 - its tone follows the view's alert threshold: `warn` for a task stalled `--alert` minutes or an account under
   `--alert` percent, `bad` for an account used up, `warn` when the refresh could not read everything, else `ok`;
 - its tooltip (`--title`) has a few more lines: the headline, what stalls or runs low, busy machines or hosts not read;
-  ai-usage lays its tooltip out as a summary line, then one block per account, worst first (a heading with the
-  provider icon, then a `│` line per window with its bar, % left and reset, and the rate and ETA), wrapped at 60
-  characters. BeagleTerm keeps a tooltip's line breaks but drops leading spaces and stops at 500 characters, so the
-  accounts that do not fit are counted in a last line ("+7 more · click for the full table");
+  ai-usage lays its tooltip out as the account the item shows (a heading with the provider icon, plan and hosts, one
+  status line, one detail line), then one line per other account (the one `ai-usage pace` picks first, marked
+  `(use next)`), then what the tick means and when it was read, wrapped at 72 characters. BeagleTerm keeps a tooltip's
+  line breaks but drops leading spaces and stops at 500 characters, so the accounts that do not fit are counted in the
+  last line ("+2 more in the table");
 - where BeagleTerm renders rich status items (`beaglectl capabilities` reports `status.items.rich`), ai-usage sends
   one: a segment per account with its own tone, meter and tooltip, a formatted tooltip (the summary, then a section
   per account with a row per window and the rate), and the narrow and wide lines as the short and long text the bar
   picks by its room. An older BeagleTerm gets the plain item above;
 - `--status-width narrow|normal|wide|<n>` sets how much it shows (ai-usage; default `normal`, which fits BeagleTerm's
-  80-character item). ai-usage shows per account a provider icon (`✻` Claude, `◎` Codex, `◆` agy, `◇` opencode), a
-  five-cell bar of its tightest window (`▰▰▰▱▱` is about 60% used), what is left, and when it runs out at its current
-  rate: `✻ team ▰▰▰▰▱ 30% out in ~3h`. `narrow` is the worst account alone, `normal` is what fits in 80 characters
-  (worst first, then `+N`), `wide` is every account, with `ok to reset` where the rate is known to be safe. The rate
-  is measured, never guessed: it needs two readings of the same window, in the same period, at least 15 minutes
-  apart, within the last 6 hours. With fewer, no ETA is shown. An account that runs out before its reset makes the
-  item `warn`, and one that runs out within the hour makes it `bad`;
+  260 px item). ai-usage shows the account this host uses: a provider icon (`✻` Claude, `◎` Codex, `◆` agy, `◇`
+  opencode), a six-cell bar of how much of its week is used with a `┃` tick where its pace says it should be by now,
+  the same amount as a number, and when it runs empty: `✻ alice ▰▰▰┃▰▰▱ 86% used · ~4h to empty`. Without a
+  projection the last part is the pace state (`under pace`, `on pace`, `over pace`, `empty`). One quantity, used,
+  everywhere; the words are the same in the item, tooltip, `ai-usage pace`, the table and the alert (`words.ts`).
+  `narrow` drops the bar, `normal` drops the bar and then letters of the name before it would clip the time, `wide` is
+  every account. The rate is measured, never guessed: it needs two readings of the same window, in the same period, at
+  least 15 minutes apart, within the last 6 hours, else the week's average. The dot is that account's alone: `warn`
+  over pace or projected empty before its reset, `bad` empty or projected empty within 6 hours;
 - clicking it opens the full view (`fleet-queue --open`, `ai-usage --open`) in a new terminal.
 
 `--open` is the view as a click wants it: the panel shows at once, from the view's latest reading
@@ -236,8 +239,10 @@ Watching inside BeagleTerm, the views raise BeagleTerm notices, so you do not ha
 Inbox (and the phone), filed under this host:
 
 - `fleet-queue`: a task stalled for 10 minutes (`--alert <minutes>`);
-- `ai-usage`: an account with under 10% left in its tightest window (`--alert <percent>`), again if it runs out, and
-  "back to N% left" once it resets.
+- `ai-usage`: an account over 90% used in its tightest window (`--alert <percent>`; a paced Claude or Codex account
+  whose week reads is left to the pace alert until it is empty), again when it is empty, and "down to N% used" once it
+  resets; and a paced account over pace and projected empty an hour or more early ("Claude alice: over pace · ~4h to
+  empty").
 
 One notice per condition, never one per refresh: it is raised once, raised again only when it changes (low → used
 up), and withdrawn (or, for ai-usage, replaced by the reset) when it clears. A refresh that could not read the data

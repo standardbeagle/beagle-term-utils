@@ -44,6 +44,30 @@ account remains over its line. It is replaced by "back on pace" once the account
 when the account is used up, because the low alert takes over from there. `models/pace-alert.kdl` is that lifecycle as a
 state model. `models/unprotected/` is the same model without the hold, and it must fail.
 
+One account has one voice. While a paced account's week reads and it is not empty, the low alert stays quiet however
+full it is (96% used and on pace near its reset is not an alarm), and the pace alert speaks. The low alert speaks for
+"empty", and for a window it can judge when the week does not read. `models/low-alert.kdl` is that rule;
+`models/unprotected/low-alert.kdl` is the old one, where a near-full window raised a second notice beside the pace
+notice, and it must fail.
+
+## Reading it
+
+Every surface says the same thing in the same words (`src/ai-usage/words.ts`): how much of the window is **used**, how
+much its pace line **expects by now**, the state (`under pace`, `on pace`, `over pace`, `empty`), and when it **runs
+empty** at its rate if that is before its reset:
+
+```
+✻ alice ▰▰▰┃▰▰▱ 86% used · ~4h to empty                          status item
+over pace · 86% used, 44% expected by now · 3.3%/h now          tooltip status line
+~4h to empty, est. Mon 20:15Z · resets in ~5d                    tooltip detail line
+✻ Claude bob (use next) · on pace · 96% used (4% left) · …      the account `ai-usage pace` picks
+```
+
+The bar fills with what is used; the `┃` tick is the pace line. Filled cells past the tick are over pace. The time to
+empty is a projection from a rate, so it is approximate (`~`) and its clock is rounded to the quarter hour; a reset time
+is exact. The picked account says how much is left when that is under 15%, so a near-full account to move to does not
+read as calm.
+
 ## What moves work off Opus when over pace
 
 When `ai-usage pace` exits 1, or a launcher sees no room on its host:
