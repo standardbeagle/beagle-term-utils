@@ -122,6 +122,10 @@ fleet-queue --status --watch 30
 - its tone follows the view's alert threshold: `warn` for a task stalled `--alert` minutes or an account under
   `--alert` percent, `bad` for an account used up, `warn` when the refresh could not read everything, else `ok`;
 - its tooltip (`--title`) has a few more lines: the headline, what stalls or runs low, busy machines or hosts not read;
+  ai-usage lays its tooltip out as a summary line, then one block per account, worst first (a heading with the
+  provider icon, then a `│` line per window with its bar, % left and reset, and the rate and ETA), wrapped at 60
+  characters. BeagleTerm keeps a tooltip's line breaks but drops leading spaces and stops at 500 characters, so the
+  accounts that do not fit are counted in a last line ("+7 more · click for the full table");
 - `--status-width narrow|normal|wide|<n>` sets how much it shows (ai-usage; default `normal`, which fits BeagleTerm's
   80-character item). ai-usage shows per account a provider icon (`✻` Claude, `◎` Codex, `◆` agy, `◇` opencode), a
   five-cell bar of its tightest window (`▰▰▰▱▱` is about 60% used), what is left, and when it runs out at its current
