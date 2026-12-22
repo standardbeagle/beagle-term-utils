@@ -196,7 +196,7 @@ export function recordEstimates(f: ClaudeForecast | undefined, samples: readonly
     const last = found.at(-1);
     if (last === undefined ? f === undefined : Math.abs(now - last.at) < EVERY_MS) return;
     // A row from a time still to come (the clock was wrong) goes when there is a new one to add; until then it is kept.
-    const rows = found.filter((r) => now - r.at <= KEEP_MS && (r.at <= now || f === undefined));
+    const rows = found.filter((r) => now - r.at <= KEEP_MS && (r.at < now || f === undefined));
     const weeks = weeksOf(samples);
     const all = [...rows.map((r) => settle(r, weeks, now)), ...(f === undefined ? [] : [rowOf(f, samples, now)])].slice(-MAX_ROWS);
     mkdirSync(dirname(file), { recursive: true });
