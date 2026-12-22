@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { burnOf, type Sample } from "./burn.ts";
+import { aloneAhead } from "./estimates.ts";
 import { type CurrentWeek, forecastClaude, SPREAD, usedAhead } from "./forecast.ts";
 import { recording, START } from "./recording.test-util.ts";
 
@@ -179,12 +180,6 @@ test("replayed over real use, it is closer than one line per account, 1, 3 and 6
   const ids = [...new Set(all.map((s) => s.id))];
   const of = new Map(ids.map((id) => [id, all.filter((s) => s.id === id)]));
   const at = (id: string, t: number): Sample | undefined => must(of.get(id)).findLast((s) => s.at <= t);
-  const lineAhead = (id: string, s: Sample, t: number, ms: number): number => {
-    const reset = must(s.resetsAt);
-    const began = reset - 168 * H;
-    const rate = Math.max(0, burnOf(must(of.get(id)).filter((x) => x.at <= t), t)?.pctPerHour ?? s.usedPct / ((t - began) / H));
-    return Math.min(100, reset <= t + ms ? rate * ((t + ms - reset) / H) : s.usedPct + (rate * ms) / H);
-  };
   for (const [h, atMost] of [[1, 0.9], [3, 0.85], [6, 0.85]] as const) {
     let before = 0;
     let after = 0;
@@ -197,7 +192,7 @@ test("replayed over real use, it is closer than one line per account, 1, 3 and 6
         const then = at(id, t + h * H);
         // A refill nobody announced cannot be forecast, by either.
         if (s === undefined || then === undefined || (then.usedPct < s.usedPct && must(s.resetsAt) > then.at)) continue;
-        before += Math.abs(lineAhead(id, s, t, h * H) - then.usedPct);
+        before += Math.abs(aloneAhead(must(of.get(id)), s.usedPct, must(s.resetsAt), t, h * H) - then.usedPct);
         after += Math.abs(must(ahead.get(id)) - then.usedPct);
         n++;
       }
@@ -205,6 +200,17 @@ test("replayed over real use, it is closer than one line per account, 1, 3 and 6
     assert.ok(n > 200, String(n));
     assert.ok(after < before * atMost, `+${String(h)}h: ${(after / n).toFixed(2)} points off, before ${(before / n).toFixed(2)}`);
   }
+});
+
+test("a switch is timed by the new account's first rise, also in the reading where the old one rose last", () => {
+  const w = (h: number, id: string, usedPct: number): Sample => ({ at: NOW + h * H, id, window: "week", usedPct, resetsAt: NOW + 90 * H });
+  const s = [w(-4, "claude:a", 80), w(-4, "claude:b", 0), w(-3, "claude:a", 90), w(-3, "claude:b", 0), w(-2, "claude:a", 91), w(-2, "claude:b", 5)];
+  assert.equal(must(forecastClaude(s, [], NOW)).switchedAt, NOW - 2 * H);
+  assert.equal(must(forecastClaude([...s, w(-1, "claude:b", 9)], [], NOW)).switchedAt, NOW - 2 * H);
+  assert.equal(must(forecastClaude(s.slice(0, 4), [], NOW)).switchedAt, undefined);
+  // One point on another account while the first goes on is no switch.
+  const still = [...s.slice(0, 4), w(-2, "claude:a", 95), w(-2, "claude:b", 1)];
+  assert.deepEqual([must(forecastClaude(still, [], NOW)).inUse, must(forecastClaude(still, [], NOW)).switchedAt], ["claude:a", undefined]);
 });
 
 test("replayed, both switches are seen within three readings", () => {

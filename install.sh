@@ -6,7 +6,8 @@
 #
 #   ./install.sh                     install or update the commands
 #   ./install.sh --machines <path>   the same, and point the config at your machines list (writes config.json once;
-#                                    an existing config is left alone unless you pass --force)
+#                                    an existing config is left alone unless you pass --force, which sets the machines
+#                                    list and the part-time hosts in it and keeps every other setting)
 #   --part-time "<host> ..."         with --machines: hosts that are off by design part of the time (ai-usage says
 #                                    "asleep" for them, not an error)
 #   ./install.sh --remove            remove the commands
@@ -76,7 +77,7 @@ while [ $# -gt 0 ]; do
     --machines) [ $# -ge 2 ] || { echo "--machines needs a path" >&2; exit 2; }; machines=$2; shift ;;
     --part-time) [ $# -ge 2 ] || { echo "--part-time needs a list of hosts" >&2; exit 2; }; part_time=$2; shift ;;
     --force) force=1 ;;
-    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
   shift
@@ -88,10 +89,21 @@ major=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)
 if [ -n "$machines" ]; then
   cfg="$CONFIG_DIR/config.json"
   if [ -e "$cfg" ] && [ "$force" != 1 ]; then
-    echo "· $cfg exists; left alone (--force replaces it)"
+    echo "· $cfg exists; left alone (--force sets the machines list in it)"
   else
     mkdir -p "$CONFIG_DIR" || exit 1
-    node -e 'const p = process.argv[3].split(/\s+/).filter(Boolean); require("fs").writeFileSync(process.argv[1], JSON.stringify({ machines: process.argv[2], ...(p.length ? { partTime: p } : {}) }, null, 2) + "\n")' "$cfg" "$machines" "$part_time" || exit 1
+    # Settings it does not own (claudeOrder) stay. A file that is not a JSON object is the user's to fix, not to replace.
+    node -e 'const fs = require("fs"); const [cfg, machines, hosts] = process.argv.slice(1);
+      let old = {};
+      if (fs.existsSync(cfg)) {
+        try { old = JSON.parse(fs.readFileSync(cfg, "utf8")); } catch { old = undefined; }
+        if (typeof old !== "object" || old === null || Array.isArray(old)) { console.error(`✗ ${cfg} is not a JSON object; fix it or remove it`); process.exit(1); }
+      }
+      const { machines: _m, partTime: _p, ...kept } = old;
+      const p = hosts.split(/\s+/).filter(Boolean);
+      const tmp = `${cfg}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ machines, ...(p.length ? { partTime: p } : {}), ...kept }, null, 2) + "\n");
+      fs.renameSync(tmp, cfg);' "$cfg" "$machines" "$part_time" || exit 1
     echo "✓ $cfg: machines list $machines"
   fi
 fi

@@ -78,7 +78,14 @@ What two days cannot show, and what is therefore not modelled or not proven:
   so it was probably more work. All accounts count alike.
 - **Early refills.** Two accounts were refilled ahead of time. No forecast can know that; the replay leaves them out.
 
-These numbers come from a one-off script. `src/ai-usage/forecast.test.ts` repeats the comparison in a simpler form: it
+The settings were tuned on that same recording, so its numbers flatter them. A running ai-usage therefore keeps score on
+use it has not seen: every 15 minutes it records its estimate and the old one, and later what happened. `ai-usage score`
+prints both errors, and the first 3 hours after a switch on their own, because that is where the one case above was
+worse. It counts an account when it moved, or when either estimate said it would, by a point or more, so its numbers are
+close to but not the same as the table's. Accounts used at the same time read as switching back and forth. A change to
+the forecast raises `FORECAST_RULE`, and the score starts again.
+
+The table's numbers come from a one-off script. `src/ai-usage/forecast.test.ts` repeats the comparison in a simpler form: it
 replays an anonymous copy of the recording every 15 minutes, counts idle accounts too, and fails if the forecast is no
 longer clearly closer than the line per account. It does not check the time to empty.
 

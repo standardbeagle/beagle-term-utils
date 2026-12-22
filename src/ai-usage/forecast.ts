@@ -20,6 +20,9 @@ import { MIN_SPAN_MS, type Sample } from "./burn.ts";
 const H = 3_600_000;
 const WEEK = 168 * H;
 
+/** Which rule made an estimate: raise it with every change to what this file forecasts, so `ai-usage score` never mixes two. */
+export const FORECAST_RULE = 1;
+
 /** How long the recent rate is taken to go on; after it the last day's average applies. */
 export const NEAR_MS = 6 * H;
 const SHORT_MS = H;
@@ -33,7 +36,7 @@ const IN_USE_MS = 24 * H;
 /** An account last read longer ago than this is no longer counted. */
 const FORGET_MS = WEEK;
 /** A reset that moved by more than this is a new week, even if the percentage did not drop. */
-const RESET_MOVED_MS = H;
+export const RESET_MOVED_MS = H;
 const UNRANKED = Number.MAX_SAFE_INTEGER;
 
 /** An estimated time and its range. */
@@ -64,6 +67,8 @@ export interface ClaudeForecast {
   readonly accounts: readonly PoolAccount[];
   /** The account in use now; absent when none rose in the last day. */
   readonly inUse?: string;
+  /** When the work moved to it from another account; absent when no other one was used before it in the readings. */
+  readonly switchedAt?: number;
   /** The account to go to when that one is empty; absent when there is none with room. */
   readonly next?: string;
   /** All accounts' use together, percent of one account an hour: over the next hours, and after them. */
@@ -134,6 +139,18 @@ function lastRisen(rises: readonly Rise[], now: number, used: (id: string) => nu
       || (r.at === best.at && (r.pct > best.pct || (r.pct === best.pct && used(r.id) < used(best.id))))) best = r;
   }
   return best?.id;
+}
+
+/** When the work last moved to `inUse` from another account, by the one that `lastRisen` names at each reading. */
+function switchTime(rises: readonly Rise[], inUse: string | undefined, used: (id: string) => number): number | undefined {
+  let holder: string | undefined;
+  let moved: number | undefined;
+  for (const at of [...new Set(rises.map((r) => r.at))].sort((a, b) => a - b)) {
+    const id = lastRisen(rises.filter((r) => r.at === at), at, used);
+    if (holder !== undefined && id !== holder) moved = at;
+    holder = id;
+  }
+  return holder === inUse ? moved : undefined;
 }
 
 /** An account's place in config claudeOrder, whose entries are labels or the start of one ("alice" for
@@ -315,6 +332,8 @@ export function forecastClaude(samples: readonly Sample[], current: readonly Cur
   const usedBy = new Map(canBeInUse.map((a) => [a.id, a.usedPct]));
   const inUse = lastRisen(rises.filter((r) => usedBy.has(r.id)), now, (id) => usedBy.get(id) ?? 0);
 
+  const switchedAt = switchTime(rises, inUse, (id) => usedBy.get(id) ?? 0);
+
   accounts.sort((a, b) =>
     Number(b.id === inUse) - Number(a.id === inUse) || Number(a.usedPct >= 100) - Number(b.usedPct >= 100) || byTurn(a, b));
   const run = (scale: number): Run => play(accounts, inUse, now, near, later, scale);
@@ -344,6 +363,7 @@ export function forecastClaude(samples: readonly Sample[], current: readonly Cur
   return {
     accounts,
     ...(inUse === undefined ? {} : { inUse }),
+    ...(switchedAt === undefined ? {} : { switchedAt }),
     ...(next === undefined ? {} : { next }),
     nearPctPerHour: near,
     laterPctPerHour: later,

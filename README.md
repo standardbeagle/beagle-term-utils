@@ -69,7 +69,8 @@ Nothing about your machines is in the code. Two files hold it, both optional:
   ```
 
   `machines` is the path of your machines list. `~` and paths relative to the config file work. Without it the list is
-  `machines.txt` beside the config file. `./install.sh --machines <path>` writes this file for you.
+  `machines.txt` beside the config file. `./install.sh --machines <path>` writes this file for you; with `--force` it
+  updates an existing one and keeps your other settings.
   `"partTime": ["box4"]` names hosts that are off by design part of the time (`./install.sh --part-time "box4"`):
   ai-usage shows one it cannot reach as asleep, not as an error.
   `"claudeOrder": ["alice", "bob"]` is the order you use your Claude accounts in (the start of each account's name is
@@ -230,6 +231,10 @@ from it ([docs/pace.md](docs/pace.md) says how, and how far off they are), so a 
 opened view shares the watcher's readings. It is bounded: 30 days, thinned
 to one reading per account, window and hour after 48 hours, and never more than 60,000 lines (about 3 MB for a month
 of 10 accounts read every 5 minutes). It holds no tokens or emails, only account ids.
+
+Every 15 minutes the Claude estimate is recorded too, in `ai-usage-estimates.jsonl` beside it, and what was read 1, 3
+and 6 hours later is filled in. `ai-usage score` (`--json`) prints how far off the estimates were, overall and in the
+first 3 hours after a switch to another account. Bounded: 30 days, at most 3,000 rows.
 
 ## In your shell prompt
 

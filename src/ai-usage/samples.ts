@@ -69,9 +69,19 @@ export function prune(samples: readonly Sample[], now: number): Sample[] {
   return kept.length > MAX_LINES ? kept.slice(kept.length - MAX_LINES) : kept;
 }
 
+/** A record's text, "" before there is one. Any other failure throws: taken for "empty", it would be written back so. */
+export function readRecord(file: string): string {
+  try {
+    return readFileSync(file, "utf8");
+  } catch (e) {
+    if (e instanceof Error && "code" in e && e.code === "ENOENT") return "";
+    throw e;
+  }
+}
+
 export function readSamples(file: string = samplesFile()): Sample[] {
   try {
-    return parseSamples(readFileSync(file, "utf8"));
+    return parseSamples(readRecord(file));
   } catch {
     return [];
   }
@@ -79,7 +89,13 @@ export function readSamples(file: string = samplesFile()): Sample[] {
 
 /** Add `fresh` to the file and return everything kept. Never throws: a full or read-only disk only costs the record. */
 export function recordSamples(fresh: readonly Sample[], now: number, file: string = samplesFile()): Sample[] {
-  const all = prune([...readSamples(file), ...fresh], now);
+  let kept: Sample[];
+  try {
+    kept = parseSamples(readRecord(file));
+  } catch {
+    return prune(fresh, now);
+  }
+  const all = prune([...kept, ...fresh], now);
   if (fresh.length === 0) return all;
   try {
     mkdirSync(dirname(file), { recursive: true });
