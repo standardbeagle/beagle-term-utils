@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { capabilitiesSayRich, plainLine, statusHelpSupportsSet, statusSetArgs, toneOf } from "./status.ts";
-import { statusItem, type ViewSpec } from "./view.ts";
+import { staleItem, statusItem, type ViewSpec } from "./view.ts";
 import { html } from "./html.ts";
 
 test("status set is there only when status --help names it, not when the old terminal-status verb answers", () => {
@@ -84,4 +84,14 @@ test("capabilities say rich only when the feature is true", () => {
   assert.equal(capabilitiesSayRich(0, JSON.stringify({ features: {} })), false);
   assert.equal(capabilitiesSayRich(0, "not json"), false);
   assert.equal(capabilitiesSayRich(1, JSON.stringify({ features: { "status.items.rich": true } })), false);
+});
+
+test("a stale item says how old it is first, in words, with a warn dot at least and no rich parts", () => {
+  const item = staleItem({ text: "✻ alice 86% used", title: "detail", tone: "ok", click: "demo --open", rich: { segments: [] } }, 0, 2 * 3_600_000);
+  assert.equal(item.text, "⌛ 2h old · ✻ alice 86% used");
+  assert.match(item.title ?? "", /^Not refreshed for 2h: the numbers below are that old/);
+  assert.equal(item.tone, "warn");
+  assert.equal(item.click, "demo --open");
+  assert.equal(item.rich, undefined, "an older or a rich BeagleTerm shows the same marker");
+  assert.equal(staleItem({ text: "x", tone: "bad" }, 0, 3_600_000).tone, "bad", "bad stays bad");
 });

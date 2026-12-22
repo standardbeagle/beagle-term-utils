@@ -21,7 +21,7 @@ import type { AlertReading } from "./alerts.ts";
 import { inBeagleTerm, pinNote, postFrame, type SurfaceEvent, waitSurfaceEvents } from "./beaglectl.ts";
 import type { Html } from "./html.ts";
 import type { JsonRecord } from "./json.ts";
-import { changeKey, type Liveness, liveUntil, shouldPost, statusLine } from "./live.ts";
+import { ageText, changeKey, type Liveness, liveUntil, shouldPost, staleAfterMs, statusLine } from "./live.ts";
 import { latestFile, readLatest, writeLatest } from "./latest.ts";
 import { Alerter } from "./notice.ts";
 import { type Flash, pageHtml, type PanelData, panelData } from "./page.ts";
@@ -42,6 +42,8 @@ export interface ViewSpec<M> {
   text(model: M, now: number): string;
   /** The panel's contents (page.ts holds the page around them). */
   body(model: M, now: number): Html;
+  /** The view's own stylesheet, after the shared one (html.ts). */
+  readonly css?: string;
   /** The panel header's subtitle. */
   sub(model: M, now: number): string;
   /** The model in a few words, for the terminal's status line: "12 running · 3 stalled". */
@@ -228,6 +230,18 @@ export function statusItem<M>(spec: ViewSpec<M>, model: M, line: string, now: nu
   };
 }
 
+/** An item whose data is older than it should be says so first, in words and a warn dot at least: a number that is
+ * hours old must not pass for a live one. Its rich parts are dropped, so every BeagleTerm shows the marker. */
+export function staleItem(item: StatusItem, checkedAt: number, now: number): StatusItem {
+  const age = ageText(now - checkedAt);
+  return {
+    text: `⌛ ${age} old · ${item.text}`,
+    title: `Not refreshed for ${age}: the numbers below are that old (the refresh is stuck or failing).\n${item.title ?? ""}`,
+    tone: item.tone === "bad" ? "bad" : "warn",
+    ...(item.click === undefined ? {} : { click: item.click }),
+  };
+}
+
 /** What --status turns into here: the status bar, or (with no `beaglectl status set`) the pinned line, or (outside
  * BeagleTerm) plain watching. Says so once when it falls back. */
 async function resolveStatus(args: ViewArgs, name: string): Promise<ViewArgs> {
@@ -264,7 +278,7 @@ export async function runView<M>(spec: ViewSpec<M>, argv: readonly string[]): Pr
   // Asked once: whether the window renders rich items. A plain item is what it shows otherwise.
   const rich = args.status && spec.statusRich !== undefined && await richStatusAvailable();
   const panel = (args.panel || args.status) && inBeagleTerm();
-  const page = pageHtml(spec.title);
+  const page = pageHtml(spec.title, spec.css);
   // --pin and --status show the same data as one line: the post carries it (PanelData.pin) and this sends only that.
   const post = async (data: PanelData, title: string, model: M | undefined): Promise<string | undefined> => {
     if (args.status) {
@@ -273,9 +287,11 @@ export async function runView<M>(spec: ViewSpec<M>, argv: readonly string[]): Pr
       const text = spec.statusText === undefined ? data.pin ?? "" : spec.statusText(model, now, args.statusWidth);
       // A view with its own tooltip says when it read there, and the bar's 260 px are the account's, not a clock's.
       const live = data.live;
-      const line = spec.statusTooltip !== undefined && live.mode === "watch" ? `${live.refreshing === true ? "↻ " : ""}${text}` : pinLine(text, live, now);
-      const item = statusItem(spec, model, line, now, args.alertThreshold, args.statusWidth);
-      const err = await setStatus(spec.name, item, rich);
+      const fresh = spec.statusTooltip !== undefined && live.mode === "watch" ? `${live.refreshing === true ? "↻ " : ""}${text}` : pinLine(text, live, now);
+      const item = live.stale === true
+        ? staleItem(statusItem(spec, model, text, now, args.alertThreshold, args.statusWidth), live.checkedAt, now)
+        : statusItem(spec, model, fresh, now, args.alertThreshold, args.statusWidth);
+      const err = await setStatus(spec.name, item, live.stale === true ? false : rich);
       return err === undefined ? undefined : `the status item could not be set: ${err}`;
     }
     if (args.pin) {
@@ -356,6 +372,16 @@ async function watch<M>(
     out.write(tty ? `\r\x1b[2K${line}` : `${line}\n`);
   };
   const ticker = panel && tty ? setInterval(drawLine, 1000) : undefined;
+  // A collection stuck past staleAfterMs: what is shown is re-sent marked stale (once per stuck collection), so a status
+  // item or a panel never shows hours-old numbers as live. The next collection clears it.
+  let staleSent = false;
+  const staleCheck = setInterval(() => {
+    const now = Date.now();
+    if (staleSent || s.shown === undefined || s.checkedAt === undefined || now - s.checkedAt < staleAfterMs(intervalS)) return;
+    staleSent = true;
+    void send({ ...s.shown, live: { ...s.shown.live, stale: true } });
+  }, 30_000);
+  staleCheck.unref();
 
   // Posts go out one at a time, in order: a "refreshing…" still on its way must not land after "stopped".
   let posting = Promise.resolve();
@@ -457,11 +483,13 @@ async function watch<M>(
       const key = changeKey(model);
       if (key !== s.key) s.changedAt = now;
       Object.assign(s, { model, key, checkedAt: now, refreshing: false, nextAt: now + intervalS * 1000 });
+      const wasStale = staleSent;
+      staleSent = false;
       if (!panel) {
         if (tty) out.write("\x1b[H\x1b[2J");
         out.write(`${spec.text(model, now)}\n`);
       } else if (s.panelOn && shouldPost({
-        postedKey: s.postedKey, postedAt: s.postedAt, key, now, intervalS, asked, showingRefreshing,
+        postedKey: s.postedKey, postedAt: s.postedAt, key, now, intervalS, asked, showingRefreshing: showingRefreshing || wasStale,
       })) {
         await show(now);
       }
@@ -539,6 +567,7 @@ async function watch<M>(
   listening.abort();
   s.stopped = true;
   if (ticker !== undefined) clearInterval(ticker);
+  clearInterval(staleCheck);
   if (keys) {
     stdin.setRawMode(false);
     stdin.pause();

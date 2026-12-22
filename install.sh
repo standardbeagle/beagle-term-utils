@@ -7,6 +7,8 @@
 #   ./install.sh                     install or update the commands
 #   ./install.sh --machines <path>   the same, and point the config at your machines list (writes config.json once;
 #                                    an existing config is left alone unless you pass --force)
+#   --part-time "<host> ..."         with --machines: hosts that are off by design part of the time (ai-usage says
+#                                    "asleep" for them, not an error)
 #   ./install.sh --remove            remove the commands
 #   ./install.sh --prompt            opt in: show the current project's fleet queue in your bash and pwsh prompts
 #                                    ("q:2▶ 1⏳"; shell/). Adds one fenced line to ~/.bashrc and to the pwsh profile
@@ -65,15 +67,16 @@ prompt_remove() {
   echo "✓ the fleet-queue prompt hook is out of $BASHRC and $PWSH_PROFILE"
 }
 
-machines="" force=0
+machines="" force=0 part_time=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --remove) for c in "${CMDS[@]}"; do rm -f "$BIN/$c" "$OFFERS/$c.json"; done; echo "✓ removed ${CMDS[*]} from $BIN"; exit 0 ;;
     --prompt) prompt_install; exit $? ;;
     --remove-prompt) prompt_remove; exit $? ;;
     --machines) [ $# -ge 2 ] || { echo "--machines needs a path" >&2; exit 2; }; machines=$2; shift ;;
+    --part-time) [ $# -ge 2 ] || { echo "--part-time needs a list of hosts" >&2; exit 2; }; part_time=$2; shift ;;
     --force) force=1 ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
   shift
@@ -88,7 +91,7 @@ if [ -n "$machines" ]; then
     echo "· $cfg exists; left alone (--force replaces it)"
   else
     mkdir -p "$CONFIG_DIR" || exit 1
-    node -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({ machines: process.argv[2] }, null, 2) + "\n")' "$cfg" "$machines" || exit 1
+    node -e 'const p = process.argv[3].split(/\s+/).filter(Boolean); require("fs").writeFileSync(process.argv[1], JSON.stringify({ machines: process.argv[2], ...(p.length ? { partTime: p } : {}) }, null, 2) + "\n")' "$cfg" "$machines" "$part_time" || exit 1
     echo "✓ $cfg: machines list $machines"
   fi
 fi
