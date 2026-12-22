@@ -66,6 +66,8 @@ export interface AccountPace {
   readonly state: PaceState;
   /** The paced window furthest ahead of its line (absent: state unknown). */
   readonly pace?: WindowPace;
+  /** Every window with a reading, the short ones included: the pace is the week's, but any one of them stops the account. */
+  readonly windows: readonly { readonly name: string; readonly usedPct: number; readonly resetsAt?: number }[];
   /** linePct - usedPct when positive: how much may be used now and still be on the budget. 0 with none. */
   readonly roomPct: number;
   /** A window (a 5 h one, say) is used up: nothing can run on it now, whatever its week says. */
@@ -129,7 +131,9 @@ function stateOf(p: WindowPace): PaceState {
 export function accountPace(a: AccountView, now: number): AccountPace | undefined {
   const share = PACE_SHARE[a.tool];
   if (share === undefined) return undefined;
-  const base = { id: a.id, tool: a.tool, label: a.label, hosts: a.hosts };
+  const windows = a.windows.flatMap((w) =>
+    w.usedPct === undefined ? [] : [{ name: w.name, usedPct: w.usedPct, ...(w.resetsAt === undefined ? {} : { resetsAt: w.resetsAt }) }]);
+  const base = { id: a.id, tool: a.tool, label: a.label, hosts: a.hosts, windows };
   const blocked = a.windows.some((w) => leftOf(w) === 0);
   if (a.error !== undefined) return { ...base, state: "unknown", roomPct: 0, blocked, why: a.error };
   let worst: WindowPace | undefined;
