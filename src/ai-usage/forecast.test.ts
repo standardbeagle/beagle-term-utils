@@ -94,19 +94,29 @@ test("an account signed in nowhere keeps the 5 h limit it was last read with", (
   const s = [...readings("alice", 10, 100, (ago) => 98 - 4 * ago), ...readings("bob", 10, 120, () => 20)];
   const full: Sample = { at: NOW - H, id: "claude:bob", window: "5h", usedPct: 100, resetsAt: NOW + 4 * H };
   assert.equal(must(forecastClaude([...s, full], [now("alice", 98, 100)], NOW)).next, undefined);
+  assert.equal(must(forecastClaude([...s, full], [now("alice", 98, 100), { id: "claude:bob", label: "bob" }], NOW)).next, undefined, "signed in, but not read");
   assert.equal(must(forecastClaude([...s, full, { ...full, at: NOW, usedPct: 10 }], [now("alice", 98, 100)], NOW)).next, "claude:bob");
 });
 
-test("the account in use is itself blocked: the next one is where the work goes now", () => {
+test("the account in use is itself blocked: next is where the work goes when it runs empty, else where it goes now", () => {
   const s = [...readings("alice", 10, 10, (ago) => 98 - 4 * ago), ...readings("bob", 10, 20, () => 92), ...readings("carol", 10, 40, () => 10)];
   const f = must(forecastClaude(s, [{ ...now("alice", 98, 10), blockedUntil: NOW + H }, now("bob", 92, 20), now("carol", 10, 40)], NOW));
-  assert.deepEqual([f.inUse, f.next], ["claude:alice", "claude:bob"]);
+  assert.deepEqual([f.inUse, f.next], ["claude:alice", "claude:carol"], "bob is empty before alice is");
+  const roomy = must(forecastClaude([...readings("alice", 10, 10, (ago) => 30 - 2 * ago), ...readings("bob", 10, 200, () => 20)],
+    [{ ...now("alice", 30, 10), blockedUntil: NOW + H }, now("bob", 20, 200)], NOW));
+  assert.deepEqual([roomy.inUse, roomy.emptyAt, roomy.next], ["claude:alice", undefined, "claude:bob"]);
 });
 
 test("all empty before the refill, unless the work slows: no latest time from the week after", () => {
   const out = must(must(forecastClaude(readings("alice", 10, 5, (ago) => 90 - 2.5 * ago), [now("alice", 90, 5)], NOW)).allOut);
   assert.ok(Math.abs((must(out.at) - NOW) / H - 4) < 0.1);
   assert.deepEqual([out.to, out.refillAt], [undefined, NOW + 5 * H]);
+});
+
+test("a range is about one time: the ends of another week do not count", () => {
+  const out = must(must(forecastClaude(readings("alice", 10, 5, (ago) => 88 - 2 * ago), [now("alice", 88, 5)], NOW)).allOut);
+  const h = (at: number | undefined): number => Math.round((must(at) - NOW) / H);
+  assert.deepEqual([h(out.from), h(out.at), h(out.to), h(out.refillAt)], [38, 55, 80, 173], "not the hour before the first refill, if work speeds up");
 });
 
 test("the next account is the one the forecast itself goes to: a refill on the way changes who is first", () => {
@@ -145,10 +155,11 @@ test("an account signed in nowhere is not the one in use, unless a host was not 
   assert.equal(must(forecastClaude(s, [now("bob", 21, 120)], NOW, { partial: true })).inUse, "claude:alice");
 });
 
-test("the readings must span 15 minutes; this view's own reading counts, risen or not", () => {
+test("the readings must span 15 minutes; an unchanged answer may be an old one, so it does not count", () => {
   const read = (ago: number, usedPct: number): Sample => ({ at: NOW - ago * 60_000, id: "claude:alice", window: "week", usedPct, resetsAt: NOW + 24 * H });
   assert.equal(forecastClaude([read(60, 10), read(59, 11)], [], NOW), undefined, "two readings a minute apart");
-  assert.equal(must(must(forecastClaude([read(60, 100)], [now("alice", 100, 24)], NOW)).allOut).refillAt, NOW + 24 * H);
+  assert.equal(forecastClaude([read(20, 10)], [now("alice", 10, 24)], NOW), undefined);
+  assert.equal(forecastClaude([read(30 * 60, 10), read(24 * 60 + 1, 11)], [], NOW), undefined, "nothing read in the last day");
 });
 
 test("too few readings, or no Claude account: no forecast", () => {

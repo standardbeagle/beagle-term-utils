@@ -47,7 +47,7 @@ just left seems to run out, and the ones waiting get a time that means nothing. 
 - **A full 5 h limit** keeps an account out until it frees: the work goes to another one, or waits.
 
 Only the account in use gets a time to empty. The others say `not in use`. One line says how long all of them last
-together, against the next refill. With less than 15 minutes of readings in the last day there is no
+together, against the next refill. With less than 15 minutes between readings, or none in the last day, there is no
 forecast, and each account is said against its own pace line.
 
 ### How good the estimates are
