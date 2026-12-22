@@ -53,7 +53,8 @@ Nothing about your machines is in the code. Two files hold it, both optional:
   ai-usage shows one it cannot reach as asleep, not as an error.
 
 - `~/.config/beagle-term-utils/account-notes.json`, what only you know about an account, kept on this machine and never
-  sent anywhere. Today, the one-time holiday reset each Claude account has or has not used yet:
+  sent anywhere. Today, the one-time holiday reset each Claude account has or has not used yet (the panel lists the
+  unused ones with their deadline, and drops the line once it has passed):
 
   ```json
   { "holidayReset": { "alice@example.com": "unused", "bob@example.com": "used" } }
@@ -246,11 +247,12 @@ waste, in that order:
   how much of it will go unused at its refill at the current rate, why it is the pick and which comes after it, and the
   account this host is on now. With `claude-switch` on PATH, a **Switch to …** button.
 - **Heads up**: accounts that run out before they refill, empty ones, the allowance going unused at the current rate
-  and when it is lost, and the one-time holiday resets still unused (`account-notes.json`).
+  and when it refills, and the one-time holiday resets still unused, with their deadline (`account-notes.json`).
 - **Claude**, one card per account (four, two or one to a row, never three and one): name, a big % used, a bar with
   the pace tick, when it runs out (an estimate, to the hour), when it refills, what will go unused, the other windows,
   and where it is signed in (a count; the list behind it).
-- **Other tools**: the same cards for Codex, agy and opencode; a pay-as-you-go balance shows what is left.
+- **Other tools**: the same cards for Codex, agy and opencode; pay-as-you-go
+  accounts share one row, each with its balance.
 - **Hosts and providers**, folded at the bottom: every host with its ↻, hosts asleep by design, the accounts that
   could not be read and why, and the filters.
 
@@ -258,7 +260,7 @@ Colour is state only: green fine, blue going unused, amber over pace, red empty 
 BeagleTerm's own colour tokens in dark and light, and nothing overflows from a phone to a wide window.
 
 **Switch** opens `claude-switch <account>` (dev-setup's, not part of this repo) in a terminal beside the panel: it
-signs the machines in to that account, waiting for your Authorize on each sign-in page in your browser, so it needs a
+signs every Linux machine that has Claude in to that account, waiting for your Authorize on each sign-in page in your browser, so it needs a
 terminal of its own, not a button's spinner. The panel shows the button only where `claude-switch` is on PATH and
 passes the account as ai-usage labels it; it never signs in or touches a token itself.
 

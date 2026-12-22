@@ -5,11 +5,11 @@
 //   Use now        the Claude account `ai-usage pace` picks, with why, and a Switch button where claude-switch exists
 //                  (dev-setup's: it signs the machines in to the account, interactively, in a terminal of its own)
 //   Heads up       one line each: running out before it refills, empty, allowance that will go unused at its refill,
-//                  a one-time reset still unused (account-notes.json)
+//                  a one-time reset still unused, and until when it can be used (account-notes.json)
 //   Claude         one card per account, side by side where there is room: name, a big % used, a meter with the pace
 //                  tick, when it runs out, when it refills (local time), what will go unused, where it is signed in
 //                  (a count; the list behind it), and Switch
-//   Other tools    the same cards for Codex, agy and opencode
+//   Other tools    the same cards for Codex, agy and opencode; accounts with only a balance share one compact row
 //   Hosts and providers  collapsed: every host with a re-read button, hosts asleep by design (config partTime), the
 //                  accounts that could not be read and why, and the filters
 //
@@ -22,7 +22,7 @@ import { actionButton } from "../lib/actions.ts";
 import { choose, filterBar, token } from "../lib/filter.ts";
 import { html, type Html, inTime } from "../lib/html.ts";
 import { type AccountView, leftOf, TOOL_ORDER, type UsageModel } from "./model.ts";
-import { NO_NOTES, type AccountNotes } from "./notes.ts";
+import { HOLIDAY_RESET_DEADLINE, HOLIDAY_RESET_ENDS, NO_NOTES, type AccountNotes } from "./notes.ts";
 import { paceReport, utcClock } from "./pace.ts";
 import type { Tool, UsageWindow } from "./probe.ts";
 import { hostsText } from "./render.ts";
@@ -120,7 +120,7 @@ function hostOf(place: string): string {
 
 function switchButton(a: AccountView, opts: PanelOptions, here: string | undefined, primary = false): Html {
   if (a.tool !== "claude" || opts.canSwitch !== true || inUseHere(a, here)) return html``;
-  const b = actionButton("switch", primary ? `Switch to ${shortName(a.label)}` : "Switch to this account", { account: a.label }, undefined, `claude-switch ${a.label}: sign the machines in to it (one Authorize each, in your browser)`);
+  const b = actionButton("switch", primary ? `Switch to ${shortName(a.label)}` : "Switch to this account", { account: a.label }, undefined, `claude-switch ${a.label}: signs in every Linux machine that has Claude, this one first (one Authorize each, in your browser)`);
   return primary ? html`<div class="primary">${b}</div>` : b;
 }
 
@@ -161,7 +161,7 @@ function card(a: AccountView, now: number, m: UsageModel, opts: PanelOptions, pi
   if (r.emptyAt !== undefined) facts.push(html`<dt>Runs out</dt><dd class="${level}">~${when(roughly(r.emptyAt), now)} <span class="muted">est.</span></dd>`);
   else if (r.state === STATE_WORD.empty) facts.push(html`<dt>Empty</dt><dd class="bad">until it refills</dd>`);
   if (r.resetsAt !== undefined) facts.push(html`<dt>Refills</dt><dd>${when(r.resetsAt, now)}</dd>`);
-  if (waste !== undefined) facts.push(html`<dt>Goes unused</dt><dd><b class="${waste.pct >= WASTE_PCT ? "info" : ""}">~${String(waste.pct)}%</b> <span class="muted">est.</span>, lost at the refill</dd>`);
+  if (waste !== undefined) facts.push(html`<dt>Goes unused</dt><dd><b class="${waste.pct >= WASTE_PCT ? "info" : ""}">~${String(waste.pct)}%</b> <span class="muted">est.</span>, at the refill</dd>`);
   const balance = balanceOf(a);
   const big = used === undefined
     ? html`<div class="big"><b>${balance?.remaining ?? "—"}</b><span class="muted">${balance === undefined ? "no usage reported" : balance.name}</span></div>`
@@ -204,7 +204,7 @@ function useNow(m: UsageModel, now: number, opts: PanelOptions): Html {
   })();
   return html`<section class="use${p.pick === undefined ? " warn" : ""}">
 <div class="use-h"><span class="eyebrow">Use now · Claude</span><b class="use-n" title="${a.label}">${shortName(a.label)}</b>${stateBadge(r, now)}${inUseHere(a, m.here) ? html`<span class="tag">in use here</span>` : ""}</div>
-<div class="use-w">${r.usedPct === undefined ? "" : html`<b>${String(Math.round(r.usedPct))}% used</b>`}${r.resetsAt === undefined ? "" : html` · refills ${when(r.resetsAt, now)}`}${lost === undefined ? "" : html` · <b class="info">~${String(lost.pct)}% of its ${r.window ?? "allowance"} lost then</b> <span class="muted">est.</span>, unless used`}</div>
+<div class="use-w">${r.usedPct === undefined ? "" : html`<b>${String(Math.round(r.usedPct))}% used</b>`}${r.resetsAt === undefined ? "" : html` · refills ${when(r.resetsAt, now)}`}${lost === undefined ? "" : html` · <b class="info">~${String(lost.pct)}% goes unused</b> <span class="muted">est.</span>, at the refill`}</div>
 <div class="use-w">Why: ${why}.${nextAcct === undefined ? "" : html` After it: <b>${shortName(nextAcct.label)}</b>.`}</div>
 ${onCur}
 ${switchButton(a, opts, m.here, true)}
@@ -213,11 +213,24 @@ ${switchButton(a, opts, m.here, true)}
 
 interface Heads { readonly level: Level | "info"; readonly at: number; readonly line: Html }
 
-/** Running out, empty, going to waste: the most urgent first, soonest first within each. One-time resets still
- * unused close the list in one line: they do not expire on their own. */
+/** The accounts whose one-time holiday reset is still unused, until it can no longer be used. From the notes, not from
+ * the accounts read: one that is signed in nowhere, or could not be read, loses its reset all the same. */
+function holidayResets(m: UsageModel, now: number, opts: PanelOptions): Html {
+  if (now >= HOLIDAY_RESET_ENDS) return html``;
+  const names = [...(opts.notes?.holidayReset ?? [])].filter(([, state]) => state === "unused").map(([label]) => {
+    const a = m.accounts.find((x) => x.tool === "claude" && x.label === label);
+    return a === undefined ? html`<b>${shortName(label)}</b> <span class="muted">(not signed in on any host)</span>`
+      : a.error !== undefined ? html`<b>${shortName(label)}</b>`
+      : html`<a href="#acct-${token(a.id)}">${shortName(label)}</a>`;
+  });
+  if (names.length === 0) return html``;
+  return html`<li data-l="info"><i></i><span>One-time holiday reset not yet used: ${names.map((n, i) => html`${i === 0 ? "" : ", "}${n}`)}; use by ${HOLIDAY_RESET_DEADLINE}, or it's lost</span></li>`;
+}
+
+/** Running out, empty, going unused: the most urgent first, soonest first within each. One-time resets still unused
+ * close the list in one line, with their deadline. */
 function headsUp(m: UsageModel, now: number, opts: PanelOptions): Html {
   const items: Heads[] = [];
-  const holidays: Html[] = [];
   const wasted: { name: Html; pct: number; at: number }[] = [];
   for (const a of m.accounts) {
     if (a.error !== undefined) continue;
@@ -231,17 +244,25 @@ function headsUp(m: UsageModel, now: number, opts: PanelOptions): Html {
     }
     const waste = unusedAtRefill(r, now);
     if (waste !== undefined && waste.pct >= WASTE_PCT && waste.at - now <= WASTE_SOON_MS) wasted.push({ name, pct: waste.pct, at: waste.at });
-    if (opts.notes?.holidayReset.get(a.label) === "unused") holidays.push(name);
   }
   if (wasted.length > 0) {
     wasted.sort((x, y) => x.at - y.at);
-    items.push({ level: "info", at: wasted[0]?.at ?? Infinity, line: html`Going unused at the current rate <span class="muted">est.</span><span class="waste">${wasted.map((w) => html`<span>${w.name}</span><b>~${String(w.pct)}%</b><span class="muted">lost at its refill ${localTime(w.at)}</span>`)}</span>` });
+    items.push({ level: "info", at: wasted[0]?.at ?? Infinity, line: html`Goes unused at the current rate <span class="muted">est.</span><span class="waste">${wasted.map((w) => html`<span>${w.name}</span><b>~${String(w.pct)}%</b><span class="muted">at its refill ${localTime(w.at)}</span>`)}</span>` });
   }
-  if (items.length === 0 && holidays.length === 0) return html``;
+  const tail = holidayResets(m, now, opts);
+  if (items.length === 0 && tail.value === "") return html``;
   const rank = (l: Heads["level"]): number => (l === "bad" ? 0 : l === "warn" ? 1 : 2);
   items.sort((x, y) => rank(x.level) - rank(y.level) || x.at - y.at);
-  const tail = holidays.length === 0 ? "" : html`<li data-l="note"><i></i><span>One-time holiday reset not yet used: ${holidays.map((h, i) => html`${i === 0 ? "" : ", "}${h}`)} <span class="muted">(it refills the week once; worth keeping for an account that runs out)</span></span></li>`;
   return html`<section class="heads" aria-label="Heads up"><h2>Heads up</h2><ul>${items.map((i) => html`<li data-l="${i.level}"><i></i><span>${i.line}</span></li>`)}${tail}</ul></section>`;
+}
+
+/** Pay-as-you-go accounts, where a balance is all there is to say: one row for all of them. */
+function balances(accounts: readonly AccountView[]): Html {
+  if (accounts.length === 0) return html``;
+  return html`<div class="balances">${accounts.map((a) => {
+    const n = machinesOf(a).length;
+    return html`<span class="bal" id="acct-${token(a.id)}" data-row data-f-tool="${a.tool}" data-f-host="${[...new Set(a.hosts.map(hostOf))].join(" ")}"><span class="nm" title="${a.label}"><span class="muted">${PROVIDER[a.tool]} </span>${shortName(a.label)}</span> <b>${balanceOf(a)?.remaining ?? ""}</b> <span class="muted" title="${hostsText(a.hosts)}">balance · ${String(n)} host${n === 1 ? "" : "s"}</span></span>`;
+  })}</div>`;
 }
 
 /** Collapsed at the bottom: hosts with re-read buttons, the accounts not read and why, and the filters. */
@@ -284,12 +305,14 @@ export function renderPanel(m: UsageModel, now: number, opts: PanelOptions = {})
   const rank = (a: AccountView): number => (a.id === pick ? 0 : inUseHere(a, m.here) ? 1 : 2);
   const claude = readable.filter((a) => a.tool === "claude").sort((x, y) => rank(x) - rank(y) || refill(x) - refill(y));
   const rest = TOOL_ORDER.filter((t) => t !== "claude").flatMap((t) => readable.filter((a) => a.tool === t));
+  const balanceOnly = (a: AccountView): boolean => readingOf(a, now).usedPct === undefined && balanceOf(a) !== undefined;
+  const metered = rest.filter((a) => !balanceOnly(a));
   return html`<div class="aiu">
 ${useNow(m, now, o)}
 ${headsUp(m, now, o)}
 <p class="legend"><span class="meter sample" aria-hidden="true"><i style="width:40%"></i><b class="tick" style="left:60%"></b></span> bar: used · tick: pace, what the budget allows by now (Claude spreads a week over 5 days, Codex over 7) · est.: at the current rate</p>
 ${claude.length === 0 ? "" : html`<section class="tool" data-key="claude"><h2>Claude <span class="muted">${String(claude.length)} account${claude.length === 1 ? "" : "s"}</span></h2><div class="cards claude">${claude.map((a) => card(a, now, m, o, a.id === pick))}</div></section>`}
-${rest.length === 0 ? "" : html`<section class="tool" data-key="others"><h2>Other tools</h2><div class="cards">${rest.map((a) => card(a, now, m, o, false))}</div></section>`}
+${rest.length === 0 ? "" : html`<section class="tool" data-key="others"><h2>Other tools</h2>${metered.length === 0 ? "" : html`<div class="cards">${metered.map((a) => card(a, now, m, o, false))}</div>`}${balances(rest.filter(balanceOnly))}</section>`}
 ${hostsAndProviders(m, o)}
 <footer>Each host's own sign-ins, read on that host at ${localTime(m.at)}. Times are your local time.</footer>
 </div>`;
@@ -317,7 +340,6 @@ export const PANEL_CSS = `
 .aiu .tag.pick { border-color: var(--ok); color: var(--ok); }
 .aiu button[data-action="switch"] { align-self: flex-start; padding: 2px 10px; }
 .aiu .primary button[data-action="switch"] { background: light-dark(#17773f, #1b7a43); border-color: transparent; color: #fff; font-weight: 600; padding: 4px 14px; }
-@media (pointer: coarse) { .aiu button[data-action], .aiu summary { min-height: 40px; } }
 .aiu .legend { margin: 0; color: var(--muted); font-size: 11.5px; overflow-wrap: anywhere; }
 .aiu .meter.sample { display: inline-block; width: 44px; height: 6px; vertical-align: middle; margin-right: 4px; }
 
@@ -338,7 +360,6 @@ export const PANEL_CSS = `
 .aiu .heads li a { font-weight: 600; }
 .aiu .heads li[data-l="bad"] > i { background: var(--bad); } .aiu .heads li[data-l="warn"] > i { background: var(--warn); }
 .aiu .heads li[data-l="info"] > i { background: var(--info); }
-.aiu .heads li[data-l="note"] { color: var(--muted); }
 
 /* cards */
 .aiu .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 10px; align-items: start; }
@@ -370,6 +391,11 @@ export const PANEL_CSS = `
 .aiu .where summary { color: var(--muted); cursor: pointer; font-size: 11.5px; }
 .aiu .where > div { color: var(--muted); font-size: 11.5px; overflow-wrap: anywhere; padding-top: 2px; }
 
+/* balances: one compact row */
+.aiu .balances { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; display: flex; flex-wrap: wrap; gap: 4px 28px; }
+.aiu .cards + .balances { margin-top: 10px; }
+.aiu .bal { overflow-wrap: anywhere; } .aiu .bal[hidden] { display: none; }
+
 /* meters: used fills, the tick is the pace line */
 .aiu .meter { position: relative; height: 8px; border-radius: 4px; background: var(--track); display: block; }
 .aiu .meter.sm { height: 5px; }
@@ -392,4 +418,12 @@ export const PANEL_CSS = `
 .aiu .note { padding: 2px 0; overflow-wrap: anywhere; } .aiu .note.bad { color: var(--bad); }
 .aiu .note b { color: var(--fg); font-weight: 600; margin-right: 4px; }
 .aiu .more .filters { margin-top: 8px; }
+
+/* a finger, or a phone's width: every control at least 44px high */
+@media (pointer: coarse), (max-width: 480px) {
+  .app button[data-action], .aiu .filters button, .aiu .filters select, .aiu .primary button[data-action="switch"] { min-height: 44px; min-width: 44px; padding: 4px 14px; font-size: 13px; }
+  .aiu .host button[data-action] { min-height: 44px; min-width: 44px; padding: 0; }
+  .aiu .where summary, .aiu .more > summary { padding: 13px 0; }
+  .aiu .more { padding-block: 0; }
+}
 `;

@@ -7,7 +7,7 @@
 //   }
 //
 // holidayReset: a one-time reset the provider granted per account (Anthropic's 2026 holiday reset). "unused" is an
-// allowance still to be spent, so the panel lists it with what is going to waste; "used" is shown as used.
+// allowance still to be spent, so the panel says until when (HOLIDAY_RESET_ENDS); "used" is not listed.
 
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -18,6 +18,11 @@ export interface AccountNotes {
   /** Account label → whether its one-time holiday reset is still unused. */
   readonly holidayReset: ReadonlyMap<string, "used" | "unused">;
 }
+
+/** The first moment the 2026 holiday reset can no longer be used: it ends Thu 24 Dec, 11:59 pm Pacific. */
+export const HOLIDAY_RESET_ENDS = Date.parse("2026-12-25T00:00:00-08:00");
+/** The deadline in words, on Anthropic's clock and in US Central. */
+export const HOLIDAY_RESET_DEADLINE = "Thu 24 Dec, 11:59 pm Pacific (Fri 1:59 am Central)";
 
 export const NO_NOTES: AccountNotes = { holidayReset: new Map() };
 

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { acct, fleet, H, NOW, probe, week } from "./fixture.test-util.ts";
 import { buildModel } from "./model.ts";
-import { parseNotes } from "./notes.ts";
+import { HOLIDAY_RESET_ENDS, parseNotes } from "./notes.ts";
 import { renderPanel, unusedAtRefill } from "./panel.ts";
 import { readingOf } from "./words.ts";
 
@@ -30,8 +30,32 @@ test("heads up: running out before the refill, empty, going to waste soon, a one
   const lines = [...heads.matchAll(/<li data-l="(\w+)">(.*?)<\/li>/gs)].map((m) => `${m[1] ?? ""}: ${(m[2] ?? "").replace(/<[^>]+>/g, "")}`);
   assert.match(lines[0] ?? "", /^bad: alice runs out ~/, "the most urgent first: alice is empty in 4h, as the item's red dot says");
   assert.match(lines[1] ?? "", /^bad: carol is empty until /);
-  assert.ok(lines.some((l) => l.startsWith("info: Going unused at the current rate est.agy dev~100%lost at its refill ")), lines.join("\n"));
-  assert.match(lines.at(-1) ?? "", /^note: One-time holiday reset not yet used: bob \(/, "one closing line; a used reset is not listed");
+  assert.ok(lines.some((l) => l.startsWith("info: Goes unused at the current rate est.agy dev~100%at its refill ")), lines.join("\n"));
+  assert.match(lines.at(-1) ?? "", /^info: One-time holiday reset not yet used: bob; use by Thu 24 Dec, 11:59 pm Pacific \(Fri 1:59 am Central\), or it's lost$/, "one closing line; a used reset is not listed");
+});
+
+test("the holiday reset line: gone after the deadline; an account signed in nowhere is still named", () => {
+  const erin = parseNotes(JSON.stringify({ holidayReset: { "erin@example.com": "unused" } }));
+  assert.equal(HOLIDAY_RESET_ENDS, Date.parse("2026-12-25T02:00:00-06:00"), "11:59 pm Pacific is 1:59 am Central");
+  const text = (now: number): string => renderPanel(fleet(), now, { notes: erin }).value.replace(/<[^>]+>/g, "");
+  assert.match(text(HOLIDAY_RESET_ENDS - 1), /not yet used: erin \(not signed in on any host\); use by /);
+  assert.doesNotMatch(text(HOLIDAY_RESET_ENDS), /holiday/);
+});
+
+test("an account nobody knew gets its card, and its Switch, once it is signed in somewhere", () => {
+  const erin = probe("box9", [acct({ id: "claude:erin", label: "erin@example.com", windows: [week(0, "2026-12-26T00:00:00Z")] })]);
+  const html = renderPanel(buildModel([erin], NOW, "hub"), NOW, { canSwitch: true }).value;
+  assert.match(html, /<span class="nm" title="erin@example.com">erin<\/span>/);
+  assert.match(html, /data-action="switch" data-args="\{&#34;account&#34;:&#34;erin@example.com&#34;\}"/);
+});
+
+test("accounts with only a balance share one row; an unused allowance has one wording", () => {
+  const pay = (label: string, remaining: string) => acct({ id: `opencode:${label}`, tool: "opencode", label, where: "opencode", windows: [{ name: "balance", remaining }] });
+  const html = renderPanel(buildModel([probe("hub", [pay("one", "$19.10"), pay("two", "$9.76")])], NOW, "hub"), NOW).value;
+  assert.equal(html.match(/class="balances"/g)?.length, 1);
+  assert.match(html, /one<\/span> <b>\$19\.10<\/b>.*two<\/span> <b>\$9\.76<\/b>/s);
+  assert.doesNotMatch(html, /<article/);
+  assert.doesNotMatch(renderPanel(fleet(), NOW, { notes: parseNotes(undefined) }).value, /[Gg]oing unused|lost/);
 });
 
 test("unused at the refill: what the current rate leaves, nothing when it runs out first or is empty", () => {
