@@ -205,7 +205,7 @@ test("a week's period begins 168 h before its reset", () => {
 
 test("the report carries every window an account has a reading of, for a reader that watches them all (BeagleTerm's switch card)", () => {
   const five: UsageWindow = { name: "5h", usedPct: 99, resetsAt: NOW + H };
-  const m = buildModel([probe("hub", [acct({ id: "claude:x", windows: [five, week(20, "2026-12-26T11:00:00Z"), { name: "credits", remaining: "$4" }] })])]);
+  const m = buildModel([probe("hub", [acct({ id: "claude:x", windows: [five, week(20, "2026-12-26T11:00:00Z"), { name: "credits", remaining: "$4" }] })])], NOW);
   assert.deepEqual(must(accountPace(must(m.accounts[0]), NOW)).windows, [
     { name: "5h", usedPct: 99, resetsAt: NOW + H },
     { name: "week", usedPct: 20, resetsAt: Date.parse("2026-12-26T11:00:00Z") },
