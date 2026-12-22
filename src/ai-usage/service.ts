@@ -27,7 +27,7 @@ import { run } from "../lib/proc.ts";
 export const SERVICE_USAGE = `ai-usage service — keep the status-bar item running
 
   ai-usage service install   start the --status watcher now, and keep it running after BeagleTerm restarts
-  ai-usage service check     exit 0 when it runs, 1 when it does not; says what keeps it
+  ai-usage service check     exit 0 when it runs, 1 when it does not or its keeper fails; says what keeps it
   ai-usage service ensure    start it if it is not running (the keeper runs this every minute)
   ai-usage service remove    stop it and stop keeping it
 
@@ -202,9 +202,14 @@ async function install(out: (s: string) => void): Promise<number> {
     out("ai-usage service: could not enable the systemd user timer");
     return 1;
   }
-  const code = await ensure(out);
+  // The first run is the keeper's own, not this terminal's: a terminal has a PATH and variables the timer does not, so
+  // only this proves the timer can do it. It also cannot start a second watcher beside the timer's first run.
+  if (!(await systemctl(["start", `${UNIT}.service`]))) {
+    out(`ai-usage service: installed, but the timer could not keep the watcher: journalctl --user -u ${UNIT}.service says why`);
+    return 1;
+  }
   out(`ai-usage service: kept by the systemd user timer ${UNIT}.timer (every minute)`);
-  return code;
+  return 0;
 }
 
 async function removeTimer(): Promise<void> {
@@ -227,14 +232,24 @@ async function remove(out: (s: string) => void): Promise<number> {
   return 0;
 }
 
+/** Whether the timer's last run failed: it is installed and keeps nothing, however well the watcher runs now. */
+export function lastRunFailed(show: string): boolean {
+  const result = /^Result=(.*)$/m.exec(show)?.[1];
+  return result !== undefined && result !== "" && result !== "success";
+}
+
 async function check(out: (s: string) => void): Promise<number> {
-  const keeper = await addonsAvailable() ? "a BeagleTerm add-on"
-    : existsSync(join(unitDir(), `${UNIT}.timer`)) ? `the systemd user timer ${UNIT}.timer` : "nothing (ai-usage service install)";
+  const addon = await addonsAvailable();
+  const timer = !addon && existsSync(join(unitDir(), `${UNIT}.timer`));
+  const failed = timer && lastRunFailed((await run("systemctl", ["--user", "show", "-p", "Result", `${UNIT}.service`], { timeoutMs: 30_000 })).stdout);
+  const keeper = addon ? "a BeagleTerm add-on"
+    : failed ? `nothing: the last run of ${UNIT}.timer failed (journalctl --user -u ${UNIT}.service)`
+    : timer ? `the systemd user timer ${UNIT}.timer` : "nothing (ai-usage service install)";
   const view = serverView(await bctlJson(["op", "list"]), await bctlJson(["status", "list", "--json"]));
   const owner = view?.itemOwnerOp;
   const running = view !== undefined && owner !== undefined && view.running.has(owner);
   out(`${running ? "running" : "not running"} · kept by ${keeper}`);
-  return running ? 0 : 1;
+  return running && !failed ? 0 : 1;
 }
 
 export async function serviceMain(argv: readonly string[]): Promise<number> {

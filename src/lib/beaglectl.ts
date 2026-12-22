@@ -1,10 +1,33 @@
 // The BeagleTerm surfaces these views draw into. A surface belongs to the terminal that posts it (BEAGLE_PROCESS_TOKEN),
 // is drawn above that terminal's output, and is replaced in place when the same id is posted again.
 
+import { accessSync, constants } from "node:fs";
+import { homedir } from "node:os";
+import { delimiter, join } from "node:path";
 import { isRecord, parseJson, records, str, type JsonRecord } from "./json.ts";
 import { run } from "./proc.ts";
 
-export const BEAGLECTL = process.env["FLEET_VIEWS_BEAGLECTL"] ?? "beaglectl";
+function executable(file: string): boolean {
+  try {
+    accessSync(file, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The beaglectl to run: the one on PATH (every BeagleTerm terminal has it there), else the one in the session server's
+ * own directory. A systemd timer or a cron job has no terminal's PATH, and would otherwise find none. */
+export function findBeaglectl(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string {
+  const given = env["FLEET_VIEWS_BEAGLECTL"];
+  if (given !== undefined) return given;
+  if ((env["PATH"] ?? "").split(delimiter).some((d) => d !== "" && executable(join(d, "beaglectl")))) return "beaglectl";
+  const instance = env["BEAGLETERM_INSTANCE"] ?? "";
+  const own = join(home, instance === "" || instance === "default" ? ".beagle-term" : `.beagle-term-${instance}`, "beaglectl");
+  return executable(own) ? own : "beaglectl";
+}
+
+export const BEAGLECTL = findBeaglectl();
 
 /** Whether this process runs in a BeagleTerm terminal, which is what a surface needs. */
 export function inBeagleTerm(): boolean {

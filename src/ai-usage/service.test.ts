@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
-import { decide, serverView, startArgs, timerUnits } from "./service.ts";
+import { findBeaglectl } from "../lib/beaglectl.ts";
+import { decide, lastRunFailed, serverView, startArgs, timerUnits } from "./service.ts";
 
 const view = (running: string[], owner?: string, daemon = "d1") => ({ daemonInstanceId: daemon, running: new Set(running), itemOwnerOp: owner });
 
@@ -53,4 +57,30 @@ test("the watcher is started as a service that is not re-run, where this bctl kn
     ["op", "start", "--name", "ai-usage-status", "--service", "--once", "--tag", "ai-usage-status", "--", "/home/me/.local/bin/ai-usage", "--status"]);
   assert.deepEqual(startArgs("bctl op start [--host <uri>] [--tag <t>]... -- <cmd>", "ai-usage"),
     ["op", "start", "--name", "ai-usage-status", "--tag", "ai-usage-status", "--", "ai-usage", "--status"], "an older bctl: as before");
+});
+
+test("beaglectl is found without a terminal's PATH: in the session server's own directory, of the right instance", () => {
+  const home = mkdtempSync(join(tmpdir(), "btu-ctl-"));
+  try {
+    for (const d of [".beagle-term", ".beagle-term-work", "bin"]) {
+      mkdirSync(join(home, d));
+      writeFileSync(join(home, d, "beaglectl"), "");
+      chmodSync(join(home, d, "beaglectl"), 0o755);
+    }
+    const timer = { PATH: join(home, "nothing") };
+    assert.equal(findBeaglectl(timer, home), join(home, ".beagle-term", "beaglectl"));
+    assert.equal(findBeaglectl({ ...timer, BEAGLETERM_INSTANCE: "default" }, home), join(home, ".beagle-term", "beaglectl"));
+    assert.equal(findBeaglectl({ ...timer, BEAGLETERM_INSTANCE: "work" }, home), join(home, ".beagle-term-work", "beaglectl"));
+    assert.equal(findBeaglectl({ PATH: join(home, "bin") }, home), "beaglectl", "a terminal's own comes first");
+    assert.equal(findBeaglectl({ ...timer, FLEET_VIEWS_BEAGLECTL: "/x" }, home), "/x");
+    assert.equal(findBeaglectl(timer, join(home, "nobody")), "beaglectl", "nowhere: the plain name, so the error names it");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("a timer whose last run failed keeps nothing; one that has not run yet has not failed", () => {
+  assert.equal(lastRunFailed("Result=exit-code\n"), true);
+  assert.equal(lastRunFailed("Result=success\n"), false);
+  assert.equal(lastRunFailed(""), false);
 });
