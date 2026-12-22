@@ -23,6 +23,22 @@ export interface Liveness {
   readonly refreshing?: boolean;
   /** stopped: when the watcher stopped. */
   readonly stoppedAt?: number;
+  /** watch: the data is older than it should be (a collection stuck past staleAfterMs): said, never hidden. */
+  readonly stale?: boolean;
+}
+
+/** A watcher's data is stale once its last collection is this old: two intervals, and at least ten minutes, so one slow
+ * collection (ai-usage's can take a minute) is not called stale. */
+export function staleAfterMs(intervalS: number): number {
+  return Math.max(2 * intervalS * 1000, 10 * 60_000);
+}
+
+/** "12m", "3h", "2d": how old, for a stale marker. */
+export function ageText(ms: number): string {
+  const m = Math.max(0, Math.round(ms / 60_000));
+  if (m < 90) return `${String(m)}m`;
+  const h = Math.round(m / 60);
+  return h < 48 ? `${String(h)}h` : `${String(Math.round(h / 24))}d`;
 }
 
 /** How often an unchanged panel is re-sent anyway, so it can tell a live watcher from a dead one. */

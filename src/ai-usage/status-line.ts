@@ -52,16 +52,22 @@ export function segment(r: Reading, now: number, withBar = true): string {
   return `${ICON[a.tool]}${name}${bar} ${usedText(r.usedPct)}${window}${says === undefined ? "" : ` · ${says}`}`;
 }
 
-/** The lead in `room` characters: the bar goes first, then the name is shortened — never the words. */
+/** The lead in `room` characters: the name is shortened first (to three letters and "…"), then the bar goes — never the
+ * words. The bar is what was asked for at a glance; a name stays recognisable from its start. */
 export function fitted(r: Reading, now: number, room: number, withBar: boolean): string {
-  const full = segment(r, now, withBar);
-  if (textWidth(full) <= room) return full;
-  const bare = segment(r, now, false);
-  const over = textWidth(bare) - room;
-  if (over <= 0) return bare;
   const name = shortName(r.account.label);
-  const keep = Math.max(3, textWidth(name) - over - 1);
-  return bare.replace(` ${name} `, ` ${Array.from(name).slice(0, keep).join("")}… `);
+  const shortened = (bar: boolean): string => {
+    const full = segment(r, now, bar);
+    const over = textWidth(full) - room;
+    if (over <= 0) return full;
+    const keep = Math.max(3, textWidth(name) - over - 1);
+    return keep >= textWidth(name) ? full : full.replace(` ${name} `, ` ${Array.from(name).slice(0, keep).join("")}… `);
+  };
+  if (withBar) {
+    const kept = shortened(true);
+    if (textWidth(kept) <= room) return kept;
+  }
+  return shortened(false);
 }
 
 /** The status item's text for `width` (NARROW, NORMAL, WIDE or a number of characters). */
