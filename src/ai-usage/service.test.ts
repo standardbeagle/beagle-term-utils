@@ -39,8 +39,8 @@ test("bctl's op list and status list read into a server view", () => {
 });
 
 test("the timer carries the instance name only, never a token, and runs ensure every minute", () => {
-  const u = timerUnits("/home/u/.local/bin/ai-usage", "dev");
-  assert.match(u.service, /^ExecStart=\/home\/u\/\.local\/bin\/ai-usage service ensure$/m);
+  const u = timerUnits("/home/me/.local/bin/ai-usage", "dev");
+  assert.match(u.service, /^ExecStart=\/home\/me\/\.local\/bin\/ai-usage service ensure$/m);
   assert.match(u.service, /^Environment=BEAGLETERM_INSTANCE=dev$/m);
   assert.doesNotMatch(u.service, /TOKEN|SOCKET/);
   assert.match(u.timer, /^OnUnitActiveSec=1min$/m);
