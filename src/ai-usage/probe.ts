@@ -22,6 +22,9 @@ export interface UsageWindow {
   /** A balance or count left, already formatted ("$12.40"). */
   readonly remaining?: string;
   readonly note?: string;
+  /** Set on a limit that covers only part of the account (Claude's weekly Fable allowance: "fable"). Running one out
+   * stops that part, not the account, so it never decides how much the account has left. */
+  readonly scope?: string;
 }
 
 export interface Account {
@@ -141,6 +144,38 @@ const CLAUDE_WINDOWS: Readonly<Record<string, string>> = {
 };
 
 export function claudeWindows(usage: J): UsageWindow[] {
+  const out: UsageWindow[] = [...claudeLegacyWindows(usage), ...claudeScopedLimits(usage)];
+  return out;
+}
+
+/**
+ * The limits that cover one model, from the answer's `limits` list: a `weekly_scoped` entry per model with its own
+ * allowance ("Fable": at most a share of the week), reset on the weekly reset but spent and refilled on its own, which
+ * is why a Fable reset and a full reset are different things. The `seven_day_*` keys carry none of them.
+ */
+export function claudeScopedLimits(usage: J): UsageWindow[] {
+  const limits = Array.isArray(usage["limits"]) ? usage["limits"].filter(isJ) : [];
+  const shares = Array.isArray(usage["weekly_scoped_shares"]) ? usage["weekly_scoped_shares"].filter(isJ) : [];
+  const out: UsageWindow[] = [];
+  limits.forEach((l, i) => {
+    if (s(l, "kind") !== "weekly_scoped") return;
+    const used = n(l, "percent");
+    if (used === undefined) return;
+    const model = o(o(l, "scope"), "model");
+    const label = s(model, "display_name") ?? s(l, "scope_key") ?? "scoped";
+    const share = n(shares.find((x) => n(x, "limit_index") === i), "allowance_percent_of_weekly");
+    out.push({
+      name: `${label} · week`,
+      usedPct: used,
+      scope: s(l, "scope_key") ?? label.toLowerCase(),
+      ...opt("resetsAt", epochMs(s(l, "resets_at"))),
+      ...opt("note", share === undefined ? undefined : `at most ${String(share)}% of the week`),
+    });
+  });
+  return out;
+}
+
+function claudeLegacyWindows(usage: J): UsageWindow[] {
   const out: UsageWindow[] = [];
   for (const [key, v] of Object.entries(usage)) {
     if (!isJ(v)) continue;

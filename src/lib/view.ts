@@ -42,6 +42,8 @@ export interface ViewSpec<M> {
   text(model: M, now: number): string;
   /** The panel's contents (page.ts holds the page around them). */
   body(model: M, now: number): Html;
+  /** The view's own stylesheet, after the shared one (html.ts). */
+  readonly css?: string;
   /** The panel header's subtitle. */
   sub(model: M, now: number): string;
   /** The model in a few words, for the terminal's status line: "12 running · 3 stalled". */
@@ -276,7 +278,7 @@ export async function runView<M>(spec: ViewSpec<M>, argv: readonly string[]): Pr
   // Asked once: whether the window renders rich items. A plain item is what it shows otherwise.
   const rich = args.status && spec.statusRich !== undefined && await richStatusAvailable();
   const panel = (args.panel || args.status) && inBeagleTerm();
-  const page = pageHtml(spec.title);
+  const page = pageHtml(spec.title, spec.css);
   // --pin and --status show the same data as one line: the post carries it (PanelData.pin) and this sends only that.
   const post = async (data: PanelData, title: string, model: M | undefined): Promise<string | undefined> => {
     if (args.status) {

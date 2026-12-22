@@ -18,6 +18,8 @@ test("machines: as set (~ and relative paths resolved), else machines.txt beside
   assert.equal(parseConfig('{"machines":"/srv/fleet.txt"}', "/c/b/config.json").machines, "/srv/fleet.txt");
   assert.equal(parseConfig('{"machines":"~/fleet.txt"}', "/c/b/config.json").machines, join(homedir(), "fleet.txt"));
   assert.equal(parseConfig('{"machines":"site/m.txt"}', "/c/b/config.json").machines, "/c/b/site/m.txt");
+  assert.deepEqual(parseConfig('{"partTime":["box4","",3]}', "/c/b/config.json").partTime, ["box4"], "part-time hosts: names only");
+  assert.deepEqual(parseConfig(undefined, "/c/b/config.json").partTime, []);
 });
 
 test("FLEET_VIEWS_MACHINES wins over the config", () => {

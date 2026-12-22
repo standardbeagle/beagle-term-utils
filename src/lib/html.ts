@@ -41,15 +41,25 @@ export function html(strings: TemplateStringsArray, ...parts: Part[]): Html {
 export const CSS = `
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#ffffff, #1b1d21); --fg: light-dark(#1d2025, #e4e6ea); --muted: light-dark(#5d6470, #9aa1ad);
-  --line: light-dark(#d9dde3, #343841); --card: light-dark(#f6f7f9, #23262c); --accent: light-dark(#2f6fde, #6ea2ff);
-  --ok: light-dark(#1f8a4c, #5cc98a); --info: light-dark(#2f6fde, #6ea2ff); --warn: light-dark(#a86400, #e0a54a);
-  --bad: light-dark(#b8323a, #ef7a80); --track: light-dark(#e4e7ec, #30343b);
+  /* BeagleTerm's own tokens (global.css: its dark values; light ones chosen for AA on white), under the names the
+     window uses, so a frame looks like the window around it. The short names below are what these pages use. */
+  --surface-base: light-dark(#ffffff, #1e1e1e); --surface-raised: light-dark(#f5f6f8, #252526);
+  --text-primary: light-dark(#1d2025, #d4d4d4); --text-muted: light-dark(#5d6470, #9d9d9d);
+  --border: light-dark(#d9dde3, #3e3e42); --accent: light-dark(#245fc4, #569cd6);
+  --intent-success: light-dark(#17773f, #22c55e); --intent-info: light-dark(#245fc4, #3b82f6);
+  --intent-warning: light-dark(#955800, #eab308); --intent-error: light-dark(#b8323a, #ef4444);
+  --bg: var(--surface-base); --fg: var(--text-primary); --muted: var(--text-muted); --line: var(--border);
+  --card: var(--surface-raised); --ok: var(--intent-success); --info: var(--intent-info); --warn: var(--intent-warning);
+  --bad: var(--intent-error); --track: light-dark(#dfe3ea, #3a3d42);
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 12.5px/1.45 system-ui, sans-serif; }
-.app { padding: 8px 12px 12px; display: flex; flex-direction: column; gap: 10px; }
-header { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.app { padding: 8px 12px 12px; display: flex; flex-direction: column; gap: 10px; font-variant-numeric: tabular-nums; }
+/* title, subtitle and the actions on one row; the live status under them, so a narrow panel never strands a button */
+header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; column-gap: 10px; row-gap: 2px; }
+header .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#live { grid-column: 1 / -1; grid-row: 2; color: var(--muted); }
+#live .glyph { margin-right: 4px; }
 header h1 { font-size: 14px; margin: 0; }
 .sub, .muted { color: var(--muted); }
 .stats { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -64,7 +74,7 @@ th { color: var(--muted); font-weight: normal; font-size: 11.5px; }
 td.wrap { white-space: normal; }
 td.num, th.num { text-align: right; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
-.pill { display: inline-block; border-radius: 9px; padding: 0 7px; font-size: 11.5px; border: 1px solid currentColor; }
+.pill { display: inline-block; border-radius: 6px; padding: 0 7px; font-size: 11.5px; border: 1px solid currentColor; }
 .ok { color: var(--ok); } .info { color: var(--info); } .warn { color: var(--warn); } .bad { color: var(--bad); }
 .muted.pill { color: var(--muted); }
 .dot.ok { background: var(--ok); } .dot.info { background: var(--info); } .dot.warn { background: var(--warn); }
@@ -79,14 +89,14 @@ footer { color: var(--muted); font-size: 11px; }
 #live { font-size: 11.5px; }
 .filters { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .filters button, .filters select { font: inherit; font-size: 11.5px; color: var(--fg); background: var(--card);
-  border: 1px solid var(--line); border-radius: 9px; padding: 1px 8px; cursor: pointer; }
+  border: 1px solid var(--line); border-radius: 6px; padding: 1px 8px; cursor: pointer; }
 .filters button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--bg); }
 .filters .muted { font-size: 11.5px; }
 button[data-action] { font: inherit; font-size: 11.5px; color: var(--fg); background: var(--card);
-  border: 1px solid var(--line); border-radius: 5px; padding: 0 7px; cursor: pointer; }
+  border: 1px solid var(--line); border-radius: 6px; padding: 0 7px; cursor: pointer; }
 button[data-action]:hover { border-color: var(--accent); }
 button[data-action].sent { opacity: .5; }
-header .actions { margin-left: auto; }
+header .actions { grid-column: 3; grid-row: 1; }
 body.inert [data-action] { display: none; }
 .confirm { display: flex; gap: 8px; align-items: center; padding: 6px 10px; border: 1px solid var(--bad);
   border-radius: 6px; }
@@ -95,6 +105,7 @@ body.inert [data-action] { display: none; }
 .confirm button.danger { background: var(--bad); border-color: var(--bad); color: var(--bg); }
 #flash:empty, #confirm:empty { display: none; }
 [data-collapse] { cursor: pointer; user-select: none; }
+[data-collapse]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 [data-collapse]::before { content: "▾"; color: var(--muted); width: 10px; display: inline-block; }
 section.collapsed > [data-collapse]::before { content: "▸"; }
 section.collapsed > :not([data-collapse]) { display: none; }

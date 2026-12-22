@@ -49,6 +49,16 @@ Nothing about your machines is in the code. Two files hold it, both optional:
 
   `machines` is the path of your machines list. `~` and paths relative to the config file work. Without it the list is
   `machines.txt` beside the config file. `./install.sh --machines <path>` writes this file for you.
+  `"partTime": ["box4"]` names hosts that are off by design part of the time (`./install.sh --part-time "box4"`):
+  ai-usage shows one it cannot reach as asleep, not as an error.
+
+- `~/.config/beagle-term-utils/account-notes.json`, what only you know about an account, kept on this machine and never
+  sent anywhere. Today, the one-time holiday reset each Claude account has or has not used yet (the panel lists the
+  unused ones with their deadline, and drops the line once it has passed):
+
+  ```json
+  { "holidayReset": { "alice@example.com": "unused", "bob@example.com": "used" } }
+  ```
 
 - the machines list, one machine per line: a label, the ssh target, and an optional kind. `#` starts a comment.
 
@@ -228,10 +238,36 @@ They are opt-in. To turn them on for new shells on this host:
 
 or source the snippet yourself, after whatever else sets your prompt.
 
+## The ai-usage panel
+
+`ai-usage --open` (the status item's click) answers which account to use now, and what is about to run out or go to
+waste, in that order:
+
+- **Use now**: the Claude account `ai-usage pace` picks, how much it has used, when it refills (in your local time),
+  how much of it will go unused at its refill at the current rate, why it is the pick and which comes after it, and the
+  account this host is on now. With `claude-switch` on PATH, a **Switch to …** button.
+- **Heads up**: accounts that run out before they refill, empty ones, the allowance going unused at the current rate
+  and when it refills, and the one-time holiday resets still unused, with their deadline (`account-notes.json`).
+- **Claude**, one card per account (four, two or one to a row, never three and one): name, a big % used, a bar with
+  the pace tick, when it runs out (an estimate, to the hour), when it refills, what will go unused, the other windows,
+  and where it is signed in (a count; the list behind it).
+- **Other tools**: the same cards for Codex, agy and opencode; pay-as-you-go
+  accounts share one row, each with its balance.
+- **Hosts and providers**, folded at the bottom: every host with its ↻, hosts asleep by design, the accounts that
+  could not be read and why, and the filters.
+
+Colour is state only: green fine, blue going unused, amber over pace, red empty or about to be. The page uses
+BeagleTerm's own colour tokens in dark and light, and nothing overflows from a phone to a wide window.
+
+**Switch** opens `claude-switch <account>` (dev-setup's, not part of this repo) in a terminal beside the panel: it
+signs every Linux machine that has Claude in to that account, waiting for your Authorize on each sign-in page in your browser, so it needs a
+terminal of its own, not a button's spinner. The panel shows the button only where `claude-switch` is on PATH and
+passes the account as ai-usage labels it; it never signs in or touches a token itself.
+
 ## Filtering the panel
 
 The panel filters itself, with no round trip to the command: fleet-queue has only stalled / waiting / running, a
-machine and a tool; ai-usage has only under 10% left, a tool and a host. Click a section's heading to fold it. A
+machine and a tool; ai-usage has a tool and a host (in its folded Hosts and providers section). Click a section's heading to fold it. A
 refresh keeps the filters and folds: BeagleTerm reloads a frame only when its `html` changes, and each refresh sends
 the same page with new contents, so the page's own state stays (the frame's sandbox gives it no localStorage to keep
 it in, and needs none). Reloading the BeagleTerm window starts the page afresh.
@@ -247,7 +283,8 @@ While a view is watched, its panel's buttons act (a snapshot's or a stopped pane
   run before its booking. BeagleTerm refuses a terminal another agent's allocation; since you confirmed it in the
   window, a refused cancel of a tman run falls back to `tman kill <run> --reason "cancelled from fleet-queue by the
   user"` on its machine;
-- ai-usage **↻** beside each host: read that host again now.
+- ai-usage **↻** beside each host: read that host again now;
+- ai-usage **Switch**: `claude-switch <account>`, see above.
 
 The command hears the presses with `beaglectl surface wait` naming no surface: waiting on a surface by its id makes
 BeagleTerm file it as a question for the user, which a live panel is not. Closing the panel stops the posts; `p` in

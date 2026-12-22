@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseMachines, readProbeOutput } from "./collect.ts";
 import { bindingWindow, buildModel, dropDuplicateHosts, hereHost, type HostProbe, mergeAccounts } from "./model.ts";
+import { renderPanel } from "./panel.ts";
 import { agyWindows, claudeWindows, codexWindows, type Account, type ProbeResult } from "./probe.ts";
-import { bestOf, brief, hostsText, renderBody, renderText, toneOf } from "./render.ts";
+import { bestOf, brief, hostsText, renderText, toneOf } from "./render.ts";
 
 const NOW = Date.parse("2026-12-18T05:00:00Z");
 const H = 3_600_000;
@@ -27,6 +28,24 @@ test("Claude's usage answer: every window with a utilization, named for people",
     { name: "5h", usedPct: 34, resetsAt: Date.parse("2026-12-18T07:20:00Z") },
     { name: "week", usedPct: 52, resetsAt: Date.parse("2026-12-24T02:00:00Z") },
   ]);
+});
+
+test("Claude's scoped limits: Fable's weekly allowance is its own window, never the account's binding one", () => {
+  const usage = {
+    seven_day: { utilization: 92, resets_at: "2026-12-26T11:00:00+00:00" },
+    limits: [
+      { kind: "weekly_all", group: "weekly", percent: 92, resets_at: "2026-12-26T11:00:00+00:00", scope: null },
+      { kind: "weekly_scoped", group: "weekly", percent: 100, resets_at: "2026-12-26T11:00:00+00:00", scope: { model: { id: null, display_name: "Fable" } }, scope_key: "fable" },
+    ],
+    weekly_scoped_shares: [{ limit_index: 1, used_percent_of_weekly: 50, allowance_percent_of_weekly: 50 }],
+  };
+  const w = claudeWindows(usage);
+  assert.deepEqual(w, [
+    { name: "week", usedPct: 92, resetsAt: Date.parse("2026-12-26T11:00:00Z") },
+    { name: "Fable · week", usedPct: 100, scope: "fable", resetsAt: Date.parse("2026-12-26T11:00:00Z"), note: "at most 50% of the week" },
+  ]);
+  // Fable used up does not empty the account: the whole-week window still decides what is left.
+  assert.equal(bindingWindow(w)?.name, "week");
 });
 
 test("ChatGPT's usage answer: plan windows by length, extra limits, and gated models", () => {
@@ -136,16 +155,14 @@ test("renderings: headroom per tool, hosts compressed, failures shown, names esc
   assert.match(text, /<b>me<\/b>@example.com — box1\n {6}pace unknown · 53% used\n {6}▰▰▰▰▱▱▱▱▱▱ 5h 37% used resets in ~2h/);
   assert.match(text, /team@example.com \[max 20x\] — box1/);
   assert.match(text, /winbox: no node/);
-  const html = renderBody(m, NOW).value;
-  assert.ok(html.includes(`data-in="${String(NOW + 7 * H)}" data-pre="resets ">resets in 7h<`));
+  const html = renderPanel(m, NOW).value;
   assert.equal(brief(m), "claude 53% used · agy 5% used · 1 hosts not read");
   assert.ok(!html.includes("<b>me</b>"), "labels are escaped");
-  assert.ok(html.includes("Hosts not read"));
-  assert.match(html, /<tbody data-row data-f-host="box1" data-f-level="low">/);
-  assert.match(html, /<tr data-row data-f-host="winbox">/);
+  assert.ok(html.includes("1 not read"));
+  assert.match(html, /<article class="card[^"]*" id="acct-[^"]+" data-row data-f-tool="claude" data-f-host="box1">/);
   assert.deepEqual(m.hosts, [{ host: "box1" }, { host: "winbox", error: "no node on this host (install node >= 26 there)" }]);
   assert.match(html, /data-action="recheck" data-args="\{&#34;host&#34;:&#34;winbox&#34;\}"/);
-  assert.match(html, /<select data-filter="host"><option value="">every host<\/option><option value="box1">box1<\/option><option value="winbox">/);
+  assert.match(html, /<select data-filter="tool"><option value="">every tool<\/option><option value="agy">agy<\/option>/);
   assert.equal(hostsText(["box1", "box1 opencode", "box1 win", "runner1 win"]), "box1 (+opencode, win), runner1 (win)");
   assert.deepEqual([toneOf(5), toneOf(20), toneOf(80), toneOf(undefined)], ["bad", "warn", "ok", "muted"]);
 });
