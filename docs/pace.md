@@ -42,17 +42,20 @@ just left seems to run out, and the ones waiting get a time that means nothing. 
 - **In use** is the account whose week rose last. A switch therefore shows with the first point used on the new account,
   and that account gets the rate the work already had.
 - **The order** after it is yours (`claudeOrder` in the config file), else the soonest reset first among those with room.
-- **The range** is the same forecast at 1.5 times the rate and at the rate divided by 1.5.
+- **The range** is the same forecast at 1.5 times the rate and at the rate divided by 1.5. Where the slower rate lasts to
+  the refill, only the early end is said (`~3h+ to empty`).
+- **A full 5 h limit** keeps an account out until it frees: the work goes to another one, or waits.
 
 Only the account in use gets a time to empty. The others say `not in use`. One line says how long all of them last
-together, against the next refill. With less than 15 minutes of readings there is no forecast, and each account is
-said against its own pace line.
+together, against the next refill. With less than 15 minutes of readings in the last day there is no
+forecast, and each account is said against its own pace line.
 
 ### How good the estimates are
 
 Measured by replaying 35 hours of real readings of four accounts. At every reading the forecast was made from what was
 known then, and compared with what was read later. "Before" is the line through each account's own last 6 h. The error is
-in percentage points of an account, averaged over the accounts that were moving:
+in percentage points of an account, averaged over the accounts that were moving
+(a reading comes about every five minutes):
 
 | ahead | before | now | readings |
 | --- | --- | --- | --- |
@@ -75,8 +78,9 @@ What two days cannot show, and what is therefore not modelled or not proven:
   so it was probably more work. All accounts count alike.
 - **Early refills.** Two accounts were refilled ahead of time. No forecast can know that; the replay leaves them out.
 
-`src/ai-usage/forecast.test.ts` replays an anonymous copy of the recording and fails if the forecast is no longer
-clearly closer than the line per account.
+These numbers come from a one-off script. `src/ai-usage/forecast.test.ts` repeats the comparison in a simpler form: it
+replays an anonymous copy of the recording every 15 minutes, counts idle accounts too, and fails if the forecast is no
+longer clearly closer than the line per account. It does not check the time to empty.
 
 ## The signal
 

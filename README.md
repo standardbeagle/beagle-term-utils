@@ -178,11 +178,13 @@ fleet-queue --status --watch 30
   picks by its room. An older BeagleTerm gets the plain item above;
 - `--status-width narrow|normal|wide|<n>` sets how much it shows (ai-usage; default `normal`, which fits BeagleTerm's
   260 px item). ai-usage shows the account this host uses: a provider icon (`✻` Claude, `◎` Codex, `◆` agy, `◇`
-  opencode), a six-cell bar of how much of its week is used with a `┃` tick where its pace says it should be by now,
-  the same amount as a number, and when it runs empty: `✻ alice ▰▰▰┃▰▰▱ 86% used · ~4h to empty`. Without a
-  projection the last part is the pace state (`under pace`, `on pace`, `over pace`, `empty`). One quantity, used,
+  opencode), a six-cell bar of how much of its week is used, the same amount as a number, and when it runs empty:
+  `✻ alice ▰▰▰▰▰▱ 86% used · ~3-6h to empty`. Codex's bar has a `┃` tick where its pace says it should be by now; a
+  Claude account's has none once there are readings to forecast from, because Claude accounts share one pace. Without a
+  projection the last part is the state
+  (`in use`, `not in use`, `under pace`, `on pace`, `over pace`, `empty`). One quantity, used,
   everywhere; the words are the same in the item, tooltip, `ai-usage pace`, the table and the alert (`words.ts`).
-  `narrow` drops the bar, `normal` gives up letters of the name first (`✻ freder… ▰▰▰┃▰▰▱ 86% used · ~4h to empty`)
+  `narrow` drops the bar, `normal` gives up letters of the name first (`✻ frede… ▰▰▰▰▰▱ 86% used · ~3-6h to empty`)
   and drops the bar only if that is still too long, `wide` is every account. The rate is measured, never guessed: it needs two readings of the same window, in the same period, at
   least 15 minutes apart, within the last 6 hours, else the week's average. The dot is that account's alone: `warn`
   over pace or projected empty before its reset, `bad` empty or projected empty within 6 hours;
@@ -275,7 +277,7 @@ waste, in that order:
   account this host is on now, and how long all Claude accounts last together, against the next refill. With `claude-switch` on PATH, a **Switch to …** button.
 - **Heads up**: accounts that run out before they refill, empty ones, the allowance going unused at the current rate
   and when it refills, and the one-time holiday resets still unused, with their deadline (`account-notes.json`).
-- **Used**, the chart: all Claude accounts together, then every window of every account as a bar on one 0-100% scale,
+- **Used**, the chart: all Claude accounts together (with two or more), then every window of every account as a bar on one 0-100% scale,
   Claude's first and the pick on top. The pace tick is on the row for all Claude accounts and on Codex's: Claude accounts
   are used one at a time, so one account's own line says nothing. Names, bars and percentages only.
 - **Details**, the table: the same accounts in words. State and pace, when it runs out (an estimate, as a range, and
@@ -327,7 +329,7 @@ Inbox (and the phone), filed under this host:
 - `fleet-queue`: a task stalled for 10 minutes (`--alert <minutes>`);
 - `ai-usage`: an account over 90% used in its tightest window (`--alert <percent>`; a paced Claude or Codex account
   whose week reads is left to the pace alert until it is empty), again when it is empty, and "down to N% used" once it
-  resets; and a paced account over pace and projected empty an hour or more early ("Claude alice: over pace · ~4h to
+  resets; and a paced account over pace and projected empty an hour or more early ("Claude alice: ~3-6h to
   empty").
 
 One notice per condition, never one per refresh: it is raised once, raised again only when it changes (low → used
