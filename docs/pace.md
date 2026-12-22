@@ -34,7 +34,7 @@ times its pace. It is also nearly twice what three accounts can sustain together
 
 `ai-usage pace` picks the Claude account a new session should use. It takes the account that **resets soonest and still
 has room under its pace line**, skipping any that are over, used up, or blocked by their 5 h window. It exits 0 when such
-an account exists and 1 when none does. That exit 1 is "the fleet is over pace". `--json` gives the full report, and
+an account exists and 1 when none does. That exit 1 is "the fleet is over pace". `--json` gives the full report (with each account's `windows`, the short limits too), and
 `--launch` prints the `CLAUDE_CONFIG_DIR` that starts that account on this host. Each per-account config dir under
 `~/.claude-accounts/<name>` is read as its own sign-in, so the launcher can find it.
 
