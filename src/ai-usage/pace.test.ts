@@ -84,7 +84,7 @@ test("today: main over pace and dry by ~19:52Z, second on pace past its 5/7 poin
   assert.match(text, /^use claude:second · 96% used \(4% left\) · resets Tue 00:00Z \(in ~10h\) · the soonest reset with room under its pace$/m);
   assert.match(text, /^claude claude:main: in use · 80% used · ~4-9h to empty, then second · resets in ~5d · 3\.4%\/h now$/m);
   assert.match(text, /^claude claude:second: not in use · 96% used · resets Tue 00:00Z \(in ~10h\)$/m, "one waiting gets no time to empty");
-  assert.match(text, /^3 Claude accounts together: 92% used, 68% expected by now · all empty in ~5h-2d, next refill in ~10h$/m);
+  assert.match(text, /^3 Claude accounts together: 92% used, 68% expected by now · all empty in ~5h\+, next refill in ~10h$/m);
 });
 
 test("the choice: soonest reset WITH room, never one that is over, used up or blocked by its 5 h window", () => {
@@ -122,6 +122,11 @@ test("a full 5 h limit reaches the forecast: the account is not the next one", (
     acct({ id: "claude:c", windows: [week(5, "2026-12-25T00:00:00Z")] }),
   ])], NOW);
   assert.equal(withRate(m, "claude:a", 10).claude?.next, "claude:c");
+  const oneModel = buildModel([probe("hub", [
+    acct({ id: "claude:a", windows: [week(80, "2026-12-26T00:00:00Z")] }),
+    acct({ id: "claude:b", windows: [week(5, "2026-12-24T00:00:00Z"), { name: "week · Opus", usedPct: 100, resetsAt: NOW + 72 * H }] }),
+  ])], NOW);
+  assert.equal(withRate(oneModel, "claude:a", 10).claude?.next, "claude:b", "one model's limit does not stop the account");
 });
 
 test("an account that cannot be read is unknown, never chosen and never 'back on pace'", () => {

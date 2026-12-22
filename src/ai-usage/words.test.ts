@@ -69,7 +69,7 @@ test("the tooltip: the lead as heading, status line, detail line; then one line 
     "◎ Codex dev · under pace · 15% used · resets in ~5d",
   ]);
   assert.match(tail ?? "", /^as of Mon 16:00Z · box4 not read( · \+\d+ more in the table)?$/m);
-  assert.match(tail ?? "", /^3 Claude accounts: all empty in ~4h-2d, next refill in ~8h$/m);
+  assert.match(tail ?? "", /^3 Claude accounts: all empty in ~4h\+, next refill in ~8h$/m);
   assert.match(tail ?? "", /^┃ expected by now: Claude paced to 5 of 7 days, Codex 7 of 7$/m);
   assert.ok(t.length <= MAX_TITLE);
   for (const line of t.split("\n")) assert.ok(textWidth(line) <= WRAP, line);
@@ -175,7 +175,7 @@ test("how long all of them last: out for sure, maybe, or not", () => {
   const t = { count: 3, signedIn: 3, usedPct: 60, linePct: 50, state: "over" } as const;
   assert.equal(togetherLasts({ ...t, out: { from: NOW + 5 * H, at: NOW + 8 * H, to: NOW + 11 * H, refillAt: NOW + 20 * H } }, NOW), "all empty in ~5-11h, next refill in ~20h");
   assert.equal(togetherLasts({ ...t, out: { from: NOW + 30 * H, refillAt: NOW + 40 * H } }, NOW), "enough at this rate; all empty in ~30h if work speeds up");
-  assert.equal(togetherLasts({ ...t, out: { from: NOW + 30 * H, at: NOW + 45 * H, refillAt: NOW + 72 * H } }, NOW), "could be all empty in ~45h, or last if work slows; next refill in ~3d");
+  assert.equal(togetherLasts({ ...t, out: { from: NOW + 30 * H, at: NOW + 45 * H, refillAt: NOW + 72 * H } }, NOW), "all empty in ~30h+, next refill in ~3d");
   assert.equal(togetherLasts({ ...t, out: { from: NOW + 18 * H, at: NOW + 27 * H, to: NOW + 40 * H, refillAt: NOW + 170 * H, laterRefill: true } }, NOW), "all empty in ~18-40h, next refill after that in ~7d");
   assert.equal(emptyRough({ emptyAt: NOW + 4 * H, emptyFrom: NOW + 3 * H }, NOW), "~3h+", "at a slower rate it lasts to its reset");
   assert.equal(togetherLasts(t, NOW), "enough for the next 7 days, refills included");

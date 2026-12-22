@@ -86,6 +86,9 @@ interface Rise {
   readonly pct: number;
 }
 
+/** The shorter limit that stops an account altogether when full. The per-model ones stop one model only. */
+export const BLOCKING_WINDOW = "5h";
+
 function isPoolSample(s: Sample): boolean {
   return s.id.startsWith("claude:") && s.window === "week";
 }
@@ -148,7 +151,8 @@ export function byTurn(a: PoolAccount, b: PoolAccount): number {
 
 interface Run {
   readonly emptyAt?: number;
-  /** The account the work goes to at emptyAt. */
+  /** The account in use is left in this run, for being empty or blocked; `next` is where the work goes then, if anywhere. */
+  readonly moved: boolean;
   readonly next?: string;
   readonly outAt?: number;
   readonly refillAt?: number;
@@ -169,6 +173,7 @@ function play(accounts: readonly PoolAccount[], inUse: string | undefined, now: 
   let cur = first;
   let firstDone = first === undefined;
   let emptyAt: number | undefined;
+  let moved = false;
   let next: string | undefined;
   let outAt: number | undefined;
   let refillAt: number | undefined;
@@ -183,7 +188,10 @@ function play(accounts: readonly PoolAccount[], inUse: string | undefined, now: 
     }
     if (cur === undefined || !open(cur, t)) {
       cur = st.filter((a) => open(a, t)).sort(byTurn)[0];
-      if (emptyAt === t) next = cur?.id;
+      if (first !== undefined && !moved) {
+        moved = true;
+        next = cur?.id;
+      }
     }
     const nextReset = Math.min(...st.map((a) => a.resetsAt));
     const change = Math.min(end, nextReset, ...st.flatMap((a) => (a.blockedUntil !== undefined && a.blockedUntil > t ? [a.blockedUntil] : [])));
@@ -212,7 +220,7 @@ function play(accounts: readonly PoolAccount[], inUse: string | undefined, now: 
       t = stop;
     }
   }
-  return { left, used: new Map(st.map((a) => [a.id, a.used])), ...(emptyAt === undefined ? {} : { emptyAt }), ...(next === undefined ? {} : { next }), ...(outAt === undefined ? {} : { outAt }), ...(refillAt === undefined ? {} : { refillAt }) };
+  return { left, moved, used: new Map(st.map((a) => [a.id, a.used])), ...(emptyAt === undefined ? {} : { emptyAt }), ...(next === undefined ? {} : { next }), ...(outAt === undefined ? {} : { outAt }), ...(refillAt === undefined ? {} : { refillAt }) };
 }
 
 /** What each account will have used `ms` from `now`, made at `now`: what a replay of the readings checks against. */
@@ -249,22 +257,25 @@ export function forecastClaude(samples: readonly Sample[], current: readonly Cur
     else list.push(s);
   }
   for (const list of byId.values()) list.sort((a, b) => a.at - b.at);
-  // One host read again is not recorded (collect.ts), but use it shows is use. Only a rise: another view may have
-  // recorded a later reading than this one's.
+  // One host read again is not recorded (collect.ts), but use it shows is use. Never a drop: another view may
+  // have recorded a later reading than this one's.
   for (const c of current) {
     const last = byId.get(c.id)?.at(-1);
     if (last === undefined || c.usedPct === undefined || c.resetsAt === undefined || last.at >= now) continue;
     const newWeek = last.resetsAt !== undefined && c.resetsAt - last.resetsAt > RESET_MOVED_MS;
     const sameWeek = last.resetsAt === undefined || Math.abs(c.resetsAt - last.resetsAt) <= RESET_MOVED_MS;
-    if (newWeek || (sameWeek && c.usedPct > last.usedPct)) byId.get(c.id)?.push({ at: now, id: c.id, window: "week", usedPct: c.usedPct, resetsAt: c.resetsAt });
+    if (newWeek || (sameWeek && c.usedPct >= last.usedPct)) byId.get(c.id)?.push({ at: now, id: c.id, window: "week", usedPct: c.usedPct, resetsAt: c.resetsAt });
   }
   const oldest = Math.min(...[...byId.values()].flatMap((list) => {
     const [first, last] = [list[0], list.at(-1)];
-    return first === undefined || last === undefined || last.at <= now - LONG_MS || last.at === first.at ? [] : [first.at];
+    return first === undefined || last === undefined || last.at <= now - LONG_MS || last.at - first.at < MIN_SPAN_MS ? [] : [first.at];
   }));
-  if (now - oldest < MIN_SPAN_MS || oldest === Infinity) return undefined;
+  if (oldest === Infinity) return undefined;
 
   const signedIn = new Map(current.map((c) => [c.id, c]));
+  /** The 5 h limit as last read, for an account this view has no reading of. */
+  const fiveHours = new Map<string, Sample>();
+  for (const s of samples) if (s.window === BLOCKING_WINDOW && s.at <= now && s.at >= (fiveHours.get(s.id)?.at ?? 0)) fiveHours.set(s.id, s);
   const accounts: PoolAccount[] = [];
   for (const id of new Set([...byId.keys(), ...signedIn.keys()])) {
     const c = signedIn.get(id);
@@ -282,10 +293,12 @@ export function forecastClaude(samples: readonly Sample[], current: readonly Cur
     }
     const label = c?.label ?? opts.known?.get(id);
     const place = orderRank(opts.order ?? [], label);
+    const limit = fiveHours.get(id);
+    const blockedUntil = c !== undefined ? c.blockedUntil : limit !== undefined && limit.usedPct >= 100 ? limit.resetsAt : undefined;
     accounts.push({
       id, ...(label === undefined ? {} : { label }), usedPct: Math.max(0, Math.min(100, usedPct)), resetsAt, signedIn: c !== undefined,
       ...(place === undefined ? {} : { rank: place }),
-      ...(c?.blockedUntil === undefined || c.blockedUntil <= now ? {} : { blockedUntil: c.blockedUntil }),
+      ...(blockedUntil === undefined || blockedUntil <= now ? {} : { blockedUntil }),
     });
   }
   if (accounts.length === 0) return undefined;
@@ -304,14 +317,15 @@ export function forecastClaude(samples: readonly Sample[], current: readonly Cur
     Number(b.id === inUse) - Number(a.id === inUse) || Number(a.usedPct >= 100) - Number(b.usedPct >= 100) || byTurn(a, b));
   const run = (scale: number): Run => play(accounts, inUse, now, near, later, scale);
   const [fast, mid, slow] = [run(SPREAD), run(1), run(1 / SPREAD)];
-  const next = mid.emptyAt !== undefined ? mid.next : accounts.find((a) => a.id !== inUse && a.usedPct < 100 && a.blockedUntil === undefined)?.id;
+  const next = mid.moved ? mid.next : accounts.find((a) => a.id !== inUse && a.usedPct < 100 && a.blockedUntil === undefined)?.id;
   const emptyAt = mid.emptyAt === undefined ? undefined
     : { at: mid.emptyAt, from: fast.emptyAt ?? mid.emptyAt, ...(slow.emptyAt === undefined ? {} : { to: slow.emptyAt }) };
   const refillAt = mid.refillAt ?? fast.refillAt;
+  // A slow end past that refill is about another week: at that rate they last until it.
   const allOut = fast.outAt === undefined || refillAt === undefined ? undefined
     : {
       from: fast.outAt,
-      ...(mid.outAt === undefined ? {} : { at: mid.outAt, ...(slow.outAt === undefined ? {} : { to: slow.outAt }) }),
+      ...(mid.outAt === undefined ? {} : { at: mid.outAt, ...(slow.outAt === undefined || slow.outAt > refillAt ? {} : { to: slow.outAt }) }),
       refillAt,
       ...(accounts.some((a) => a.resetsAt < refillAt) ? { laterRefill: true as const } : {}),
     };

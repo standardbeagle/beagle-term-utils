@@ -1,7 +1,7 @@
 // Every AI account the fleet is signed in to, once each, with how much of each usage window is left.
 
 import { type Burn, burnOf, type Sample } from "./burn.ts";
-import { type ClaudeForecast, type Estimate, forecastClaude, type ForecastOptions, orderRank } from "./forecast.ts";
+import { BLOCKING_WINDOW, type ClaudeForecast, type Estimate, forecastClaude, type ForecastOptions, orderRank } from "./forecast.ts";
 import type { Account, ProbeResult, Tool, UsageWindow } from "./probe.ts";
 
 export interface HostProbe {
@@ -192,10 +192,10 @@ function useOf(a: AccountView, f: ClaudeForecast): AccountUse | undefined {
   };
 }
 
-/** Until when a full shorter limit (5 h) stops the account. A scoped one (one model's share) does not. */
+/** Until when a full 5 h limit stops the account. */
 function blockOf(a: AccountView): { blockedUntil?: number } {
-  const ends = a.windows.flatMap((w) => (w.name !== "week" && w.scope === undefined && leftOf(w) === 0 && w.resetsAt !== undefined ? [w.resetsAt] : []));
-  return ends.length === 0 ? {} : { blockedUntil: Math.max(...ends) };
+  const w = a.windows.find((x) => x.name === BLOCKING_WINDOW);
+  return w?.resetsAt === undefined || leftOf(w) !== 0 ? {} : { blockedUntil: w.resetsAt };
 }
 
 /** The model with what the recorded readings say about the time ahead: for the Claude accounts one forecast together

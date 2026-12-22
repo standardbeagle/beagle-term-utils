@@ -118,11 +118,12 @@ in use · 86% used · 3.3%/h now                                  tooltip status
 ✻ Claude bob (use next) · 96% used (4% left) · resets in ~8h    the account `ai-usage pace` picks
 ✻ Claude dana · not in use · 40% used · resets in ~3d           one that waits
 ◎ Codex dev · under pace · 15% used · resets in ~5d             Codex, against its own line
-3 Claude accounts together: 94% used, 69% expected by now · all empty in ~4h-2d, next refill in ~8h
+3 Claude accounts together: 94% used, 69% expected by now · all empty in ~4h+, next refill in ~8h
 ```
 
 The bar fills with what is used; the `┃` tick, where there is one, is the pace line. Filled cells past the tick are over
-pace. The time to empty is an estimate, so it is a range (`~3-6h`), or approximate (`~`) with its clock rounded to the
+pace. The time to empty is an estimate, so it is a range (`~3-6h`), or `~4h+` when at a slower rate it lasts until the
+reset, or approximate (`~`) with its clock rounded to the
 quarter hour where it comes from one account's own rate; a reset time is exact. The picked account says how much is left when that is under 15%, so a near-full account to move to does not
 read as calm.
 

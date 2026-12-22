@@ -249,8 +249,7 @@ export function togetherLasts(t: ClaudeTogether, now: number): string {
   if (o === undefined) return "enough for the next 7 days, refills included";
   const refill = `next refill ${o.laterRefill === true ? "after that " : ""}${inRough(o.refillAt, now)}`;
   if (o.at === undefined) return `enough at this rate; ${all} in ${roughly(o.from - now)} if work speeds up`;
-  if (o.to === undefined) return `could be ${all} in ${roughly(o.at - now)}, or last if work slows; ${refill}`;
-  return `${all} in ${rangeRough(o.from - now, o.to - now)}, ${refill}`;
+  return `${all} in ${o.to === undefined ? `${roughly(o.from - now)}+` : rangeRough(o.from - now, o.to - now)}, ${refill}`;
 }
 
 /** The tooltip's shorter line: how long they last, without what they have used. */

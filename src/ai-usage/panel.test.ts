@@ -14,7 +14,7 @@ test("use now: the pace pick by name, why, and its refill in the reader's local 
   assert.match(use, /<span class="eyebrow">Use now · Claude<\/span><b class="use-n" title="bob@example.com">bob<\/b>/);
   assert.match(use, /<b>96% used<\/b> · refills <time data-local="/);
   assert.match(use, /This host \(hub\) is on <b>alice<\/b>, 86% used; it runs out in ~3-6h /, "and what it is switching away from");
-  assert.match(use, /<b>3 Claude accounts together: 94% used, 69% expected by now<\/b>: all empty in ~4h-2d, next refill in ~8h /, "one answer for all of them");
+  assert.match(use, /<b>3 Claude accounts together: 94% used, 69% expected by now<\/b>: all empty in ~4h\+, next refill in ~8h /, "one answer for all of them");
 });
 
 test("no Claude account has room: still says how long until there is", () => {

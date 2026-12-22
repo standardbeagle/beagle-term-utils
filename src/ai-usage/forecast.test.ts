@@ -90,6 +90,25 @@ test("a full 5 h limit: the work goes round that account until it frees, and wai
   assert.equal(g.next, "claude:carol", "bob refills sooner, but cannot be used yet");
 });
 
+test("an account signed in nowhere keeps the 5 h limit it was last read with", () => {
+  const s = [...readings("alice", 10, 100, (ago) => 98 - 4 * ago), ...readings("bob", 10, 120, () => 20)];
+  const full: Sample = { at: NOW - H, id: "claude:bob", window: "5h", usedPct: 100, resetsAt: NOW + 4 * H };
+  assert.equal(must(forecastClaude([...s, full], [now("alice", 98, 100)], NOW)).next, undefined);
+  assert.equal(must(forecastClaude([...s, full, { ...full, at: NOW, usedPct: 10 }], [now("alice", 98, 100)], NOW)).next, "claude:bob");
+});
+
+test("the account in use is itself blocked: the next one is where the work goes now", () => {
+  const s = [...readings("alice", 10, 10, (ago) => 98 - 4 * ago), ...readings("bob", 10, 20, () => 92), ...readings("carol", 10, 40, () => 10)];
+  const f = must(forecastClaude(s, [{ ...now("alice", 98, 10), blockedUntil: NOW + H }, now("bob", 92, 20), now("carol", 10, 40)], NOW));
+  assert.deepEqual([f.inUse, f.next], ["claude:alice", "claude:bob"]);
+});
+
+test("all empty before the refill, unless the work slows: no latest time from the week after", () => {
+  const out = must(must(forecastClaude(readings("alice", 10, 5, (ago) => 90 - 2.5 * ago), [now("alice", 90, 5)], NOW)).allOut);
+  assert.ok(Math.abs((must(out.at) - NOW) / H - 4) < 0.1);
+  assert.deepEqual([out.to, out.refillAt], [undefined, NOW + 5 * H]);
+});
+
 test("the next account is the one the forecast itself goes to: a refill on the way changes who is first", () => {
   const s = [...readings("alice", 10, 100, (ago) => 80 - 4 * ago), ...readings("bob", 10, 1, () => 90), ...readings("carol", 10, 30, () => 50)];
   assert.equal(must(forecastClaude(s, [now("alice", 80, 100), now("bob", 90, 1), now("carol", 50, 30)], NOW)).next, "claude:carol");
@@ -124,6 +143,12 @@ test("an account signed in nowhere is not the one in use, unless a host was not 
   const s = [...readings("alice", 10, 100, (ago) => (ago < 0.2 ? 90 : 85)), ...readings("bob", 10, 120, (ago) => (ago < 0.3 ? 21 : 20))];
   assert.equal(must(forecastClaude(s, [now("bob", 21, 120)], NOW)).inUse, "claude:bob");
   assert.equal(must(forecastClaude(s, [now("bob", 21, 120)], NOW, { partial: true })).inUse, "claude:alice");
+});
+
+test("the readings must span 15 minutes; this view's own reading counts, risen or not", () => {
+  const read = (ago: number, usedPct: number): Sample => ({ at: NOW - ago * 60_000, id: "claude:alice", window: "week", usedPct, resetsAt: NOW + 24 * H });
+  assert.equal(forecastClaude([read(60, 10), read(59, 11)], [], NOW), undefined, "two readings a minute apart");
+  assert.equal(must(must(forecastClaude([read(60, 100)], [now("alice", 100, 24)], NOW)).allOut).refillAt, NOW + 24 * H);
 });
 
 test("too few readings, or no Claude account: no forecast", () => {
