@@ -7,10 +7,9 @@ import { isRecord, parseJson } from "../lib/json.ts";
 import { type MachineRow, readMachines } from "../lib/machines.ts";
 import { run } from "../lib/proc.ts";
 import { readConfig } from "../lib/config.ts";
-import { latestFile, readLatest } from "../lib/latest.ts";
-import { buildModel, claudeNames, dropDuplicateHosts, hereHost, type HostProbe, parseLatest, type UsageModel, withBurn } from "./model.ts";
+import { buildModel, dropDuplicateHosts, hereHost, type HostProbe, type UsageModel, withBurn } from "./model.ts";
 import { recordEstimates } from "./estimates.ts";
-import type { ForecastOptions } from "./forecast.ts";
+import { readNames, recordNames } from "./names.ts";
 import { readSamples, recordSamples, samplesOf } from "./samples.ts";
 import type { ProbeResult } from "./probe.ts";
 
@@ -59,16 +58,12 @@ export async function collect(): Promise<UsageModel> {
   return withRecord(buildModel(dropDuplicateHosts(here, there), Date.now(), hereHost(here, there)));
 }
 
-/** The user's order (config), and the names the last view knew: the readings hold ids only. */
-function forecastOptions(): ForecastOptions {
-  return { order: readConfig().claudeOrder, known: claudeNames(readLatest(latestFile("ai-usage"), parseLatest)?.model) };
-}
-
-/** Record the model's readings (samples.ts), give it what everything recorded says about the time ahead, and record that
- * estimate too (estimates.ts). */
+/** Record the model's readings (samples.ts) and account names (names.ts), give it what everything recorded says about the
+ * time ahead, and record that estimate too (estimates.ts). */
 function withRecord(m: UsageModel): UsageModel {
   const samples = recordSamples(samplesOf(m), m.at);
-  const out = withBurn(m, samples, m.at, forecastOptions());
+  const known = recordNames(m);
+  const out = withBurn(m, samples, m.at, { order: readConfig().claudeOrder, known });
   recordEstimates(out.claude, samples, m.at);
   return out;
 }
@@ -88,5 +83,5 @@ export async function recheck(host: string): Promise<UsageModel | Error> {
   }
   // Not recorded: the other hosts' answers are the last round's, and stamping them now would flatten their rates.
   const m = buildModel(dropDuplicateHosts(last.here, last.there), Date.now(), hereHost(last.here, last.there));
-  return withBurn(m, readSamples(), m.at, forecastOptions());
+  return withBurn(m, readSamples(), m.at, { order: readConfig().claudeOrder, known: readNames() });
 }
