@@ -2,6 +2,7 @@
 import { runView } from "../lib/view.ts";
 import { act } from "./act.ts";
 import { paceMain } from "./pace-cmd.ts";
+import { tokensMain } from "./tokens-cmd.ts";
 import { serviceMain } from "./service.ts";
 import { DEFAULT_LOW_PERCENT, usageAlerts } from "./alerts.ts";
 import { collect } from "./collect.ts";
@@ -40,6 +41,9 @@ Over pace: an account projected empty an hour or more before its budget allows (
 Codex: the whole week) raises one notice, hours ahead, and "back on pace" when it is. \`ai-usage pace\` says which
 Claude account a new session should use (ai-usage pace --help).
 
+Where the tokens go: \`ai-usage tokens\` reads every host's agent logs and says what the prompts were made of, what
+compaction, caching and subagents cost, per provider and model, and what to change first (ai-usage tokens --help).
+
 Keeping the status item: \`ai-usage service install\` starts the --status watcher and keeps it running across
 BeagleTerm restarts (a BeagleTerm add-on, else a systemd user timer); ai-usage service --help. An item whose numbers
 stop refreshing says so: "⌛ 2h old · …" with a warn dot.
@@ -48,7 +52,8 @@ Each host in your machines list (README: Config) is read over ssh, with its own 
 never leave it and are never refreshed. An account signed in on several hosts is one row.`;
 
 const argv = process.argv.slice(2);
-process.exitCode = argv[0] === "pace" ? await paceMain(argv.slice(1)) : argv[0] === "service" ? await serviceMain(argv.slice(1)) : await runView(
+process.exitCode = argv[0] === "pace" ? await paceMain(argv.slice(1)) : argv[0] === "service" ? await serviceMain(argv.slice(1))
+  : argv[0] === "tokens" ? await tokensMain(argv.slice(1)) : await runView(
   {
     name: "ai-usage",
     title: "AI usage",

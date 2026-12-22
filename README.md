@@ -40,6 +40,24 @@ dry before its budget allows raises one notice, hours ahead. Each dir in `~/.cla
 `$CLAUDE_ACCOUNTS_DIR`) is read as a Claude sign-in of its own (`CLAUDE_CONFIG_DIR=<that dir> claude`). The budget
 math and what to do when over pace: [docs/pace.md](docs/pace.md).
 
+
+`ai-usage tokens` answers "where do the tokens go, and what should change first?". It reads the logs Claude Code, Codex and
+opencode keep on every machines-list host (the last 2 days; `--days <n>`, `--here` for this host only, `--json` for
+scripts) and shows:
+
+- **What to change first**: estimated savings, then the largest costs, each with the setting or habit to change;
+- **Prompts**: what they were made of (tool output by tool, instruction files, skill and agent listings, replies), priced
+  by how often each part was sent again, and prompts sent word for word again and again;
+- **Compaction and context**: spend by prompt size, from what size to what size sessions compact, and what compacting at
+  150k to 300k would have saved. That is a replay of the real calls; what the model would have to read again is not in it;
+- **Cache**: prompts paid for twice, because a wait outlived the cache, the model changed or the prompt did;
+- **Providers, models, projects and agents**: calls, prompt per call, share cached, cost, and very short subagent runs.
+
+Prompts, replies and tool output are measured on their host and never leave it; names, sizes and session ids do. Cost is
+the vendor's API list price (`PRICES` in `src/ai-usage/tokens-probe.ts`), a scale on which cached, fresh and output tokens
+compare; a subscription does not bill it. A model without a price is counted and named as such. Codex sessions from before
+it recorded usage per call, and agy, which records none, are not covered.
+
 ## Config
 
 Nothing about your machines is in the code. Two files hold it, both optional:
