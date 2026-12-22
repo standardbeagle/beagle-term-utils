@@ -18,6 +18,9 @@ set -uo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN="${BIN:-$HOME/.local/bin}"
 CMDS=(fleet-queue ai-usage journal)
+# What BeagleTerm's Settings > Add-ons > Browse installed offers (its docs/features/addons.md). Offered only: nothing starts
+# until you choose it there.
+OFFERS="${BEAGLE_PLUGINS_DIR:-$HOME/.beagleterm/plugins}/addon-offers"
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/beagle-term-utils"
 
 BEGIN_MARK='# BEGIN beagle-term-utils fleet-queue-prompt'
@@ -65,7 +68,7 @@ prompt_remove() {
 machines="" force=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --remove) for c in "${CMDS[@]}"; do rm -f "$BIN/$c"; done; echo "✓ removed ${CMDS[*]} from $BIN"; exit 0 ;;
+    --remove) for c in "${CMDS[@]}"; do rm -f "$BIN/$c" "$OFFERS/$c.json"; done; echo "✓ removed ${CMDS[*]} from $BIN"; exit 0 ;;
     --prompt) prompt_install; exit $? ;;
     --remove-prompt) prompt_remove; exit $? ;;
     --machines) [ $# -ge 2 ] || { echo "--machines needs a path" >&2; exit 2; }; machines=$2; shift ;;
@@ -102,3 +105,18 @@ for c in "${CMDS[@]}"; do
   "$BIN/$c" --help >/dev/null || { echo "✗ $c does not start" >&2; exit 1; }
 done
 echo "✓ installed ${CMDS[*]} in $BIN (run one in a BeagleTerm terminal; --watch keeps its panel live)"
+
+# The commands that keep a status-bar item up to date.
+offer() {
+  local tmp
+  mkdir -p "$OFFERS" && tmp=$(mktemp "$OFFERS/.$1.XXXXXX") || return 1
+  node -e 'const [f, name, command, about] = process.argv.slice(1);
+    require("fs").writeFileSync(f, JSON.stringify({ name, command, args: ["--status"], about }, null, 2) + "\n")' "$tmp" "$1" "$BIN/$1" "$2" \
+    && chmod 0644 "$tmp" && mv -f "$tmp" "$OFFERS/$1.json"
+}
+if offer ai-usage "What is left on each AI account you are signed in to, kept up to date on the status bar" \
+  && offer fleet-queue "What your machines are building and testing, and what waits, on the status bar"; then
+  echo "✓ BeagleTerm offers ai-usage and fleet-queue in Settings > Add-ons (off until you add them)"
+else
+  echo "! could not write the add-on offers in $OFFERS; the commands work without them" >&2
+fi
