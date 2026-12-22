@@ -66,7 +66,9 @@ test("--prompt with no cache prints nothing at once and starts one background re
   const fake = fakeBeaglectl({ statusHelp: "new", top: topWith("demo", Date.now()) });
   const env = { XDG_CACHE_HOME: cacheHome, FLEET_VIEWS_BEAGLECTL: fake.bin };
   assert.deepEqual(prompt(repo, env), { out: "", err: "", code: 0 });
-  assert.deepEqual(prompt(repo, env).out, "", "a second prompt, the refresh still running or just done");
+  // The background refresh may already have written the cache on a fast machine: either answer is right, and the
+  // count of refreshes below is what proves the second prompt started none.
+  assert.ok(["", "q:1▶ 1⏳\n"].includes(prompt(repo, env).out), "a second prompt, the refresh still running or just done");
   const file = join(cacheHome, "fleet-views", "queue.json");
   for (let i = 0; i < 100 && !existsSync(file); i++) await new Promise((r) => setTimeout(r, 100));
   assert.equal(segment(readCache(file), ["demo"], Date.now()), "q:1▶ 1⏳");
