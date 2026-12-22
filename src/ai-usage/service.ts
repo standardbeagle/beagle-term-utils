@@ -48,6 +48,8 @@ export interface ServerView {
   readonly daemonInstanceId: string;
   readonly running: ReadonlySet<string>;
   readonly itemOwnerOp: string | undefined;
+  /** Every watcher that has an ai-usage item up: more than one when something started a second. */
+  readonly itemOwnerOps: readonly string[];
 }
 
 export type Decision =
@@ -55,11 +57,11 @@ export type Decision =
   | { readonly kind: "adopt"; readonly op: KeptOp }
   | { readonly kind: "start" };
 
-/** Start one or not. The remembered operation counts only on the server that started it (a restarted server reuses
- * nothing); a watcher someone started by hand, the one that owns the item, is adopted rather than doubled. */
+/** Start one or not. The remembered operation counts while the server says it runs: a live upgrade is a new server that
+ * took it over, under the same id, and a restarted one no longer lists it (ids are never used again). A watcher someone started by hand, the one that owns the item, is adopted rather than doubled. */
 export function decide(kept: KeptOp | undefined, server: ServerView): Decision {
-  if (kept?.daemonInstanceId === server.daemonInstanceId && server.running.has(kept.operationId)) {
-    return { kind: "running", op: kept };
+  if (kept !== undefined && server.running.has(kept.operationId)) {
+    return { kind: "running", op: { ...kept, daemonInstanceId: server.daemonInstanceId } };
   }
   const owner = server.itemOwnerOp;
   if (owner !== undefined && server.running.has(owner)) {
@@ -79,9 +81,8 @@ export function addonIn(list: unknown): { readonly on: boolean; readonly process
  * timer's (or one started by hand) would go on beside it and show everything twice. */
 export function leftovers(kept: KeptOp | undefined, server: ServerView, addonProcess: string): string[] {
   const ours = `op-${addonProcess}`;
-  const remembered = kept?.daemonInstanceId === server.daemonInstanceId ? kept.operationId : undefined;
-  return [...new Set([remembered, server.itemOwnerOp])]
-    .filter((id): id is string => id !== undefined && id !== ours && server.running.has(id));
+  return [...new Set([...(kept === undefined ? [] : [kept.operationId]), ...server.itemOwnerOps])]
+    .filter((id) => id !== ours && server.running.has(id));
 }
 
 /** `bctl op list` and `bctl status list --json`, read into a ServerView. */
@@ -96,9 +97,9 @@ export function serverView(opList: unknown, statusList: unknown): ServerView | u
   }
   const items = isRecord(statusList) ? records(statusList, "items")
     : Array.isArray(statusList) ? statusList.filter(isRecord) : [];
-  const owner = items.find((i) => str(i, "key") === ITEM_KEY);
-  const ownerProcess = owner === undefined ? undefined : str(owner, "ownerProcessId");
-  return { daemonInstanceId, running, itemOwnerOp: ownerProcess === undefined ? undefined : `op-${ownerProcess}` };
+  const itemOwnerOps = items.filter((i) => str(i, "key") === ITEM_KEY).map((i) => str(i, "ownerProcessId"))
+    .filter((p) => p !== undefined).map((p) => `op-${p}`);
+  return { daemonInstanceId, running, itemOwnerOps, itemOwnerOp: itemOwnerOps.find((id) => running.has(id)) ?? itemOwnerOps[0] };
 }
 
 export function stateFile(home: string = homedir()): string {

@@ -1,0 +1,68 @@
+// Unprotected: a live upgrade is read as a restart, so the next tick starts a second watcher. Must fail one-copy.
+model "status-keeper-upgrade"
+fixture "one-host"
+actor "timer" role="timer"
+
+machine "Watcher" {
+    state "Down" initial=#true observe="no ai-usage item in the status bar"
+    state "Kept" terminal=#true observe="one ai-usage item, refreshed every interval"
+    state "ByHand" observe="one ai-usage item, from a watcher started by hand"
+    state "Handed" observe="one ai-usage item once the watcher sets it again; a new server took it over (live upgrade)"
+    state "Stale" observe="no ai-usage item; the keeper remembers an operation of the previous server"
+
+    state "AddOn" observe="one ai-usage item; BeagleTerm's add-on supervisor keeps the watcher, through crashes and restarts"
+
+    field "copies" type="int" initial="0" observe="ai-usage --status watchers running"
+    field "ticksDown" type="int" initial="0" observe="keeper ticks that found it down and left it down"
+
+    instance "w" initial="Down"
+
+    action "tick" environment=#true description="the timer runs ai-usage service ensure" {
+        move from="Down" to="Kept" { set "copies" "copies + 1"; }
+        move from="Kept" to="Kept"
+        move from="ByHand" to="Kept"
+        move from="Handed" to="Kept" { set "copies" "copies + 1"; }
+        move from="Stale" to="Kept" { set "copies" "copies + 1"; }
+        roles "timer"
+    }
+    action "install" environment=#true description="ai-usage service install, allowed: the add-on starts one, then the timer goes and the earlier watcher ends" {
+        move from="Down" to="AddOn" { set "copies" "1"; }
+        move from="Kept" to="AddOn" { set "copies" "1"; }
+        move from="ByHand" to="AddOn" { set "copies" "1"; }
+        move from="Handed" to="AddOn" { set "copies" "1"; }
+        move from="Stale" to="AddOn" { set "copies" "1"; }
+        roles "timer"
+    }
+    action "startByHand" environment=#true description="someone runs bctl op start -- ai-usage --status while none runs" {
+        move from="Down" to="ByHand" { set "copies" "copies + 1"; }
+        move from="Stale" to="ByHand" { set "copies" "copies + 1"; }
+        roles "timer"
+    }
+    action "crash" environment=#true description="the watcher exits" {
+        move from="Kept" to="Down" { set "copies" "0"; }
+        move from="Handed" to="Down" { set "copies" "0"; }
+        move from="ByHand" to="Down" { set "copies" "0"; }
+        roles "timer"
+    }
+    action "liveUpgrade" environment=#true description="a new session server takes over from the old: operations go on under their ids" {
+        move from="Kept" to="Handed"
+        move from="Handed" to="Handed"
+        move from="ByHand" to="ByHand"
+        move from="AddOn" to="AddOn"
+        move from="Down" to="Down"
+        move from="Stale" to="Stale"
+        roles "timer"
+    }
+    action "serverRestarts" environment=#true description="the session server restarts: every operation ends" {
+        move from="Kept" to="Stale" { set "copies" "0"; }
+        move from="Handed" to="Stale" { set "copies" "0"; }
+        move from="Stale" to="Stale"
+        move from="ByHand" to="Down" { set "copies" "0"; }
+        move from="Down" to="Down"
+        move from="AddOn" to="AddOn"
+        roles "timer"
+    }
+}
+
+invariant "one-copy" "w.copies <= 1"
+invariant "never-down-after-a-tick" "w.ticksDown == 0"

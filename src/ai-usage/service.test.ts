@@ -6,14 +6,19 @@ import { test } from "node:test";
 import { findBeaglectl } from "../lib/beaglectl.ts";
 import { addonIn, decide, lastRunFailed, leftovers, serverView, startArgs, timerUnits } from "./service.ts";
 
-const view = (running: string[], owner?: string, daemon = "d1") => ({ daemonInstanceId: daemon, running: new Set(running), itemOwnerOp: owner });
+const view = (running: string[], owner?: string, daemon = "d1") => ({ daemonInstanceId: daemon, running: new Set(running), itemOwnerOp: owner, itemOwnerOps: owner === undefined ? [] : [owner] });
 
 test("the watcher it started and that still runs on the same server is left alone", () => {
   assert.deepEqual(decide({ operationId: "op-a", daemonInstanceId: "d1" }, view(["op-a"], "op-a")), { kind: "running", op: { operationId: "op-a", daemonInstanceId: "d1" } });
 });
 
-test("a restarted server reuses nothing: an id from the old one is started again", () => {
-  assert.deepEqual(decide({ operationId: "op-a", daemonInstanceId: "d0" }, view(["op-a"], undefined, "d1")), { kind: "start" });
+test("a restarted server no longer lists the old one's id: started again", () => {
+  assert.deepEqual(decide({ operationId: "op-a", daemonInstanceId: "d0" }, view([], undefined, "d1")), { kind: "start" });
+});
+
+test("a live upgrade is a new server that took the watcher over: kept, though its item is not up again yet", () => {
+  assert.deepEqual(decide({ operationId: "op-a", daemonInstanceId: "d0" }, view(["op-a"], undefined, "d1")),
+    { kind: "running", op: { operationId: "op-a", daemonInstanceId: "d1" } });
 });
 
 test("a watcher started by hand, owning the item, is adopted instead of doubled", () => {
@@ -31,7 +36,10 @@ test("once the add-on runs, the timer's watcher and one started by hand end; the
   assert.deepEqual(leftovers(kept, view(["op-timer", "op-hand", "op-new"], "op-hand"), "new"), ["op-timer", "op-hand"]);
   assert.deepEqual(leftovers(kept, view(["op-timer"], "op-timer"), "new"), ["op-timer"], "once each");
   assert.deepEqual(leftovers(kept, view(["op-new"], "op-new"), "new"), [], "installed again: nothing left to end");
-  assert.deepEqual(leftovers({ ...kept, daemonInstanceId: "d0" }, view(["op-timer"]), "new"), [], "an id of an earlier server names nothing here");
+  assert.deepEqual(leftovers({ ...kept, daemonInstanceId: "d0" }, view(["op-timer"]), "new"), ["op-timer"], "one a live upgrade took over");
+  assert.deepEqual(leftovers({ ...kept, daemonInstanceId: "d0" }, view([]), "new"), [], "one a restart ended");
+  const two = { ...view(["op-timer", "op-old"]), itemOwnerOps: ["op-timer", "op-old"] };
+  assert.deepEqual(leftovers(kept, two, "new"), ["op-timer", "op-old"], "every one with an item up");
 });
 
 test("the add-on is read by its name, with whether it is on and what it runs as", () => {
