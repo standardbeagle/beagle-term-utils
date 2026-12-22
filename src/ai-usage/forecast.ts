@@ -1,0 +1,303 @@
+// How long the Claude accounts last, taken together. Pure: readings (samples.ts) in, a forecast out.
+//
+// Claude accounts are used one at a time: one is worked hard until it is nearly empty, then the user signs in to the
+// next. So one account's own readings say little about it: the one just switched to has no history, the one just left
+// still shows a steep rate, and the ones waiting show none. The work, though, goes on across a switch. So:
+//
+//   the rate     is all Claude accounts' use added up, and applies to the account in use now, then to the ones after it.
+//                For the next NEAR_MS it is the mean of the last hour's and the last six hours' rate; after that, the
+//                last day's average, because a burst does not go on for days
+//   in use       is the account whose week rose last, so a switch shows with the first point used on the new account
+//   the order    is the user's (config claudeOrder), else the soonest refill first among those with room, which is what
+//                `ai-usage pace` recommends
+//   the range    is the same forecast at SPREAD times the rate and at the rate over SPREAD. An estimate is said as a range
+//
+// The settings were chosen by replaying two days of readings (docs/pace.md, "How good the estimates are"). Not modelled,
+// because two days cannot show it: the time of day, and accounts whose allowance per percent differs (all count alike).
+
+import { MIN_SPAN_MS, type Sample } from "./burn.ts";
+
+const H = 3_600_000;
+const WEEK = 168 * H;
+
+/** How long the recent rate is taken to go on; after it the last day's average applies. */
+export const NEAR_MS = 6 * H;
+const SHORT_MS = H;
+const LONG_MS = 24 * H;
+/** The range: this much faster and this much slower. */
+export const SPREAD = 1.5;
+/** How far ahead "do they run out" looks: one week, in which every account refills once. */
+export const HORIZON_MS = WEEK;
+/** An account whose week rose longer ago than this is not in use. */
+const IN_USE_MS = 24 * H;
+/** An account last read longer ago than this is no longer counted. */
+const FORGET_MS = WEEK;
+/** A reset that moved by more than this is a new week, even if the percentage did not drop. */
+const RESET_MOVED_MS = H;
+const UNRANKED = Number.MAX_SAFE_INTEGER;
+
+/** An estimated time and its range. */
+export interface Estimate {
+  readonly at: number;
+  readonly from: number;
+  readonly to: number;
+}
+
+/** One Claude account's week, as the forecast counts it. */
+export interface PoolAccount {
+  readonly id: string;
+  /** Absent for an account known only from the readings, whose name no view has seen. */
+  readonly label?: string;
+  readonly usedPct: number;
+  readonly resetsAt: number;
+  /** It is signed in on some host now; one that is not can still be switched to. */
+  readonly signedIn: boolean;
+  /** Its place in the user's order; absent when the config does not name it. */
+  readonly rank?: number;
+}
+
+export interface ClaudeForecast {
+  /** Every account counted, the one in use first, then in the order they would be used. */
+  readonly accounts: readonly PoolAccount[];
+  /** The account in use now; absent when none rose in the last day. */
+  readonly inUse?: string;
+  /** The account to go to when that one is empty; absent when there is none with room. */
+  readonly next?: string;
+  /** All accounts' use together, percent of one account an hour: over the next hours, and after them. */
+  readonly nearPctPerHour: number;
+  readonly laterPctPerHour: number;
+  /** When the account in use runs empty, if that is before it refills. */
+  readonly emptyAt?: Estimate;
+  /** When all of them are empty at once, if that happens within HORIZON_MS. `to` is absent when at the slow end of the
+   * range they last; `at` too when only the fast end runs out. */
+  readonly allOut?: { readonly from: number; readonly at?: number; readonly to?: number; readonly refillAt: number };
+  /** What each account has left when it next refills, where even the fast end of the range leaves some. */
+  readonly unusedPct: Readonly<Record<string, number>>;
+}
+
+interface Rise {
+  readonly id: string;
+  readonly from: number;
+  readonly at: number;
+  readonly pct: number;
+}
+
+function isPoolSample(s: Sample): boolean {
+  return s.id.startsWith("claude:") && s.window === "week";
+}
+
+/** Every rise in the readings. A drop, or a refill time that moved, starts a new week, whose use so far is a rise from
+ * nothing. An account's first reading is not a rise: when it was used is unknown. */
+function risesOf(byId: ReadonlyMap<string, readonly Sample[]>): Rise[] {
+  const out: Rise[] = [];
+  for (const [id, list] of byId) {
+    let prev: Sample | undefined;
+    for (const s of list) {
+      if (prev !== undefined) {
+        const renewed = s.usedPct < prev.usedPct - 1
+          || (s.resetsAt !== undefined && prev.resetsAt !== undefined && Math.abs(s.resetsAt - prev.resetsAt) > RESET_MOVED_MS);
+        const pct = renewed ? s.usedPct : s.usedPct - prev.usedPct;
+        if (pct > 0) out.push({ id, from: prev.at, at: s.at, pct });
+      }
+      prev = s;
+    }
+  }
+  return out;
+}
+
+/** Percent an hour over the last `span`; a rise counts for the part of its interval inside it. */
+function rateOver(rises: readonly Rise[], now: number, span: number): number {
+  const start = now - span;
+  let pct = 0;
+  for (const r of rises) {
+    const inside = Math.min(r.at, now) - Math.max(r.from, start);
+    if (inside > 0) pct += r.pct * (inside / (r.at - r.from));
+  }
+  return pct / (span / H);
+}
+
+/** The account that rose last; of two in the same reading, the one that rose more, then the less used. */
+function lastRisen(rises: readonly Rise[], now: number, used: (id: string) => number): string | undefined {
+  let best: Rise | undefined;
+  for (const r of rises) {
+    if (now - r.at > IN_USE_MS) continue;
+    if (best === undefined || r.at > best.at
+      || (r.at === best.at && (r.pct > best.pct || (r.pct === best.pct && used(r.id) < used(best.id))))) best = r;
+  }
+  return best?.id;
+}
+
+/** An account's place in config claudeOrder, whose entries are labels or the start of one ("alice" for
+ * "alice@example.com"). */
+function orderRank(order: readonly string[], label: string | undefined): number | undefined {
+  if (label === undefined) return undefined;
+  const i = order.findIndex((o) => label.toLowerCase().startsWith(o.toLowerCase()));
+  return i < 0 ? undefined : i;
+}
+
+/** The order accounts are used in: the user's first, then the soonest refill. */
+export function byTurn(a: PoolAccount, b: PoolAccount): number {
+  return (a.rank ?? UNRANKED) - (b.rank ?? UNRANKED) || a.resetsAt - b.resetsAt || a.id.localeCompare(b.id);
+}
+
+interface Run {
+  readonly emptyAt?: number;
+  readonly outAt?: number;
+  readonly refillAt?: number;
+  /** What each account had left when it refilled. */
+  readonly left: ReadonlyMap<string, number>;
+  /** What each has used at the end. */
+  readonly used: ReadonlyMap<string, number>;
+}
+
+/** Play the time ahead (a week, or `horizon`) at `scale` times the forecast rate. */
+function play(accounts: readonly PoolAccount[], inUse: string | undefined, now: number, near: number, later: number, scale: number, horizon = HORIZON_MS): Run {
+  const st = accounts.map((a) => ({ ...a, used: a.usedPct }));
+  const left = new Map<string, number>();
+  const end = now + horizon;
+  const choose = (): (typeof st)[number] | undefined =>
+    st.filter((a) => a.used < 100).sort(byTurn)[0];
+  let cur = st.find((a) => a.id === inUse && a.used < 100) ?? choose();
+  const first = cur?.id === inUse ? cur : undefined;
+  let firstDone = first === undefined;
+  let emptyAt: number | undefined;
+  let outAt: number | undefined;
+  let refillAt: number | undefined;
+  let t = now;
+  while (t < end) {
+    for (const a of st) {
+      if (a.resetsAt > t) continue;
+      if (!left.has(a.id)) left.set(a.id, 100 - a.used);
+      if (a === first) firstDone = true;
+      a.used = 0;
+      a.resetsAt += WEEK;
+    }
+    if (cur === undefined || cur.used >= 100) cur = choose();
+    const nextReset = Math.min(end, ...st.map((a) => a.resetsAt));
+    if (cur === undefined) {
+      if (outAt === undefined) {
+        outAt = t;
+        refillAt = nextReset;
+      }
+      t = nextReset;
+      continue;
+    }
+    const isNear = t < now + NEAR_MS;
+    const rate = (isNear ? near : later) * scale;
+    const stop = isNear ? Math.min(nextReset, now + NEAR_MS) : nextReset;
+    const fullAt = rate > 0 ? t + ((100 - cur.used) / rate) * H : Infinity;
+    if (fullAt <= stop) {
+      cur.used = 100;
+      t = fullAt;
+      if (cur === first && !firstDone) {
+        emptyAt = t;
+        firstDone = true;
+      }
+    } else {
+      cur.used += (rate * (stop - t)) / H;
+      t = stop;
+    }
+  }
+  return { left, used: new Map(st.map((a) => [a.id, a.used])), ...(emptyAt === undefined ? {} : { emptyAt }), ...(outAt === undefined ? {} : { outAt }), ...(refillAt === undefined ? {} : { refillAt }) };
+}
+
+/** What each account will have used `ms` from `now`, made at `now`: what a replay of the readings checks against. */
+export function usedAhead(f: ClaudeForecast, now: number, ms: number): ReadonlyMap<string, number> {
+  return play(f.accounts, f.inUse, now, f.nearPctPerHour, f.laterPctPerHour, 1, ms).used;
+}
+
+/** An account's week as a view just read it. */
+export interface CurrentWeek {
+  readonly id: string;
+  readonly label: string;
+  readonly usedPct?: number;
+  readonly resetsAt?: number;
+}
+
+export interface ForecastOptions {
+  /** Config claudeOrder. */
+  readonly order?: readonly string[];
+  /** Names of accounts that are signed in nowhere now, from earlier views. */
+  readonly known?: ReadonlyMap<string, string>;
+}
+
+/** The forecast for every Claude account in the readings of the last week, with `current` (what this view just read) in
+ * place of the last recorded reading. Undefined while the readings span less than MIN_SPAN_MS: nothing to go on. */
+export function forecastClaude(samples: readonly Sample[], current: readonly CurrentWeek[], now: number, opts: ForecastOptions = {}): ClaudeForecast | undefined {
+  const byId = new Map<string, Sample[]>();
+  let oldest = Infinity;
+  for (const s of samples) {
+    if (!isPoolSample(s) || s.at > now) continue;
+    oldest = Math.min(oldest, s.at);
+    const list = byId.get(s.id);
+    if (list === undefined) byId.set(s.id, [s]);
+    else list.push(s);
+  }
+  if (now - oldest < MIN_SPAN_MS) return undefined;
+  for (const list of byId.values()) list.sort((a, b) => a.at - b.at);
+
+  const signedIn = new Map(current.map((c) => [c.id, c]));
+  const accounts: PoolAccount[] = [];
+  for (const id of new Set([...byId.keys(), ...signedIn.keys()])) {
+    const c = signedIn.get(id);
+    const last = byId.get(id)?.at(-1);
+    let usedPct = c?.usedPct;
+    let resetsAt = c?.resetsAt;
+    if (usedPct === undefined || resetsAt === undefined) {
+      if (last?.resetsAt === undefined || now - last.at > FORGET_MS) continue;
+      ({ usedPct, resetsAt } = { usedPct: last.usedPct, resetsAt: last.resetsAt });
+    }
+    // Not read since it refilled: nothing used in the week it is in now.
+    if (resetsAt <= now) {
+      usedPct = 0;
+      resetsAt += Math.ceil((now - resetsAt + 1) / WEEK) * WEEK;
+    }
+    const label = c?.label ?? opts.known?.get(id);
+    const place = orderRank(opts.order ?? [], label);
+    accounts.push({
+      id, ...(label === undefined ? {} : { label }), usedPct: Math.max(0, Math.min(100, usedPct)), resetsAt, signedIn: c !== undefined,
+      ...(place === undefined ? {} : { rank: place }),
+    });
+  }
+  if (accounts.length === 0) return undefined;
+
+  const rises = risesOf(byId);
+  const span = now - oldest;
+  const rate = (lookback: number): number => rateOver(rises, now, Math.min(lookback, span));
+  const near = (rate(SHORT_MS) + rate(NEAR_MS)) / 2;
+  const later = rate(LONG_MS);
+  const usedBy = new Map(accounts.map((a) => [a.id, a.usedPct]));
+  const inUse = lastRisen(rises.filter((r) => usedBy.has(r.id)), now, (id) => usedBy.get(id) ?? 0);
+
+  accounts.sort((a, b) =>
+    Number(b.id === inUse) - Number(a.id === inUse) || Number(a.usedPct >= 100) - Number(b.usedPct >= 100) || byTurn(a, b));
+  const next = accounts.find((a) => a.id !== inUse && a.usedPct < 100)?.id;
+
+  const run = (scale: number): Run => play(accounts, inUse, now, near, later, scale);
+  const [fast, mid, slow] = [run(SPREAD), run(1), run(1 / SPREAD)];
+  const using = accounts.find((a) => a.id === inUse);
+  const emptyAt = mid.emptyAt === undefined || using === undefined ? undefined
+    : { at: mid.emptyAt, from: fast.emptyAt ?? mid.emptyAt, to: slow.emptyAt ?? using.resetsAt };
+  const allOut = fast.outAt === undefined || fast.refillAt === undefined ? undefined
+    : {
+      from: fast.outAt,
+      ...(mid.outAt === undefined ? {} : { at: mid.outAt, ...(slow.outAt === undefined ? {} : { to: slow.outAt }) }),
+      refillAt: mid.refillAt ?? fast.refillAt,
+    };
+  const unusedPct: Record<string, number> = {};
+  for (const a of accounts) {
+    const sure = Math.round(fast.left.get(a.id) ?? 0);
+    const pct = Math.round(mid.left.get(a.id) ?? 0);
+    if (sure > 0 && pct > 0) unusedPct[a.id] = pct;
+  }
+  return {
+    accounts,
+    ...(inUse === undefined ? {} : { inUse }),
+    ...(next === undefined ? {} : { next }),
+    nearPctPerHour: near,
+    laterPctPerHour: later,
+    ...(emptyAt === undefined ? {} : { emptyAt }),
+    ...(allOut === undefined ? {} : { allOut }),
+    unusedPct,
+  };
+}
