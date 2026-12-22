@@ -106,6 +106,24 @@ test("the choice: soonest reset WITH room, never one that is over, used up or bl
   assert.equal(over.fallback, "claude:c", "if a session must start: the soonest reset with quota left and nothing blocked");
 });
 
+test("the user's order decides the choice before there are readings to forecast from", () => {
+  const m = buildModel([probe("hub", [
+    acct({ id: "claude:a", label: "a@example.com", windows: [week(5, "2026-12-24T00:00:00Z")] }),
+    acct({ id: "claude:b", label: "b@example.com", windows: [week(5, "2026-12-26T00:00:00Z")] }),
+  ])], NOW);
+  assert.equal(paceReport(withBurn(m, [], NOW), NOW).pick, "claude:a", "no order: the soonest reset");
+  assert.equal(paceReport(withBurn(m, [], NOW, { order: ["b"] }), NOW).pick, "claude:b");
+});
+
+test("a full 5 h limit reaches the forecast: the account is not the next one", () => {
+  const m = buildModel([probe("hub", [
+    acct({ id: "claude:a", windows: [week(80, "2026-12-26T00:00:00Z")] }),
+    acct({ id: "claude:b", windows: [week(5, "2026-12-24T00:00:00Z"), { name: "5h", usedPct: 100, resetsAt: NOW + 4 * H }] }),
+    acct({ id: "claude:c", windows: [week(5, "2026-12-25T00:00:00Z")] }),
+  ])], NOW);
+  assert.equal(withRate(m, "claude:a", 10).claude?.next, "claude:c");
+});
+
 test("an account that cannot be read is unknown, never chosen and never 'back on pace'", () => {
   const m = buildModel([probe("hub", [acct({ id: "claude:x", error: "access token expired", windows: [] })])], NOW);
   const p = accountPace(must(m.accounts[0]), NOW);

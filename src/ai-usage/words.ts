@@ -45,7 +45,7 @@ export interface Facts {
   readonly state?: string;
   /** When it is projected to run empty at its current rate, when that is before its reset. */
   readonly emptyAt?: number;
-  /** The range of that estimate, where it has one. */
+  /** The range of that estimate, where it has one; no `emptyTo` when at a slower rate it lasts to its reset. */
   readonly emptyFrom?: number;
   readonly emptyTo?: number;
   /** A Claude account's turn: the one in use, or one waiting. */
@@ -81,7 +81,7 @@ export function paceFacts(p: AccountPace): Facts {
     ...(p.use === undefined ? { expectedPct: w.linePct } : { use: p.use }),
     state: p.use === undefined || p.state === "empty" ? STATE_WORD[p.state] : USE_WORD[p.use],
     ...(empties ? { emptyAt: w.dryAt } : {}),
-    ...(empties && w.dryFrom !== undefined && w.dryTo !== undefined ? { emptyFrom: w.dryFrom, emptyTo: w.dryTo } : {}),
+    ...(empties && w.dryFrom !== undefined ? { emptyFrom: w.dryFrom, ...(w.dryTo === undefined ? {} : { emptyTo: w.dryTo }) } : {}),
     ...(p.next === undefined ? {} : { next: shortName(p.next) }),
     resetsAt: w.resetsAt,
     ...(w.ratePctPerHour === undefined ? {} : { ratePctPerHour: w.ratePctPerHour, rateIsAverage: w.rateFrom === "period" }),
@@ -224,10 +224,11 @@ export function rangeRough(from: number, to: number): string {
   return `${a.at(-1) === b.at(-1) ? a.slice(0, -1) : a}-${b.replace("~", "")}`;
 }
 
-/** How long until it is empty: "~3-6h" with a range, else "~4h". */
+/** How long until it is empty: "~3-6h" with a range, "~3h+" when it may last to its reset, else "~4h". */
 export function emptyRough(r: Facts, now: number): string | undefined {
   if (r.emptyAt === undefined) return undefined;
-  return r.emptyFrom === undefined || r.emptyTo === undefined ? roughly(Math.max(0, r.emptyAt - now)) : rangeRough(r.emptyFrom - now, r.emptyTo - now);
+  if (r.emptyFrom === undefined) return roughly(Math.max(0, r.emptyAt - now));
+  return r.emptyTo === undefined ? `${roughly(Math.max(0, r.emptyFrom - now))}+` : rangeRough(r.emptyFrom - now, r.emptyTo - now);
 }
 
 /** "~4h to empty" (the item's room), from the projection: a duration to a guess, never the bare state word "empty". */
@@ -246,9 +247,10 @@ export function togetherLasts(t: ClaudeTogether, now: number): string {
   const o = t.out;
   if (t.state === "empty") return `${all} now${o === undefined ? "" : `, next refill ${inRough(o.refillAt, now)}`}`;
   if (o === undefined) return "enough for the next 7 days, refills included";
+  const refill = `next refill ${o.laterRefill === true ? "after that " : ""}${inRough(o.refillAt, now)}`;
   if (o.at === undefined) return `enough at this rate; ${all} in ${roughly(o.from - now)} if work speeds up`;
-  if (o.to === undefined) return `could be ${all} in ${roughly(o.at - now)}, or last if work slows; next refill ${inRough(o.refillAt, now)}`;
-  return `${all} in ${rangeRough(o.from - now, o.to - now)}, next refill ${inRough(o.refillAt, now)}`;
+  if (o.to === undefined) return `could be ${all} in ${roughly(o.at - now)}, or last if work slows; ${refill}`;
+  return `${all} in ${rangeRough(o.from - now, o.to - now)}, ${refill}`;
 }
 
 /** The tooltip's shorter line: how long they last, without what they have used. */

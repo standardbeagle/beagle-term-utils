@@ -36,7 +36,7 @@ test("a switch shows with the first point used on the new account, which gets th
   assert.ok((own?.pctPerHour ?? 0) < 0.3, "its own readings alone would say it hardly moves");
   const e = must(f.emptyAt);
   assert.ok(e.at > NOW + 10 * H && e.at < NOW + 16 * H, String((e.at - NOW) / H));
-  assert.ok(e.from < e.at && e.at < e.to, "said as a range");
+  assert.ok(e.from < e.at && e.at < must(e.to), "said as a range");
 });
 
 test("the next account: the soonest refill with room, or the user's order", () => {
@@ -79,13 +79,62 @@ test("an account signed in nowhere still counts, by the name an earlier view kne
   assert.deepEqual([dave.usedPct, dave.resetsAt], [0, NOW + 168 * H]);
 });
 
+test("a full 5 h limit: the work goes round that account until it frees, and waits when it is the only one left", () => {
+  const s = [...readings("alice", 10, 100, (ago) => 98 - 4 * ago), ...readings("bob", 10, 120, () => 20)];
+  const bob = { ...now("bob", 20, 120), blockedUntil: NOW + 4 * H };
+  const f = must(forecastClaude(s, [now("alice", 98, 100), bob], NOW));
+  assert.equal(f.next, undefined, "alice is empty in half an hour, and nobody has room then");
+  assert.equal(must(usedAhead(f, NOW, 3 * H).get("claude:bob")), 20);
+  assert.ok(must(usedAhead(f, NOW, 5 * H).get("claude:bob")) > 23);
+  const g = must(forecastClaude([...s, ...readings("carol", 10, 140, () => 40)], [now("alice", 98, 100), bob, now("carol", 40, 140)], NOW));
+  assert.equal(g.next, "claude:carol", "bob refills sooner, but cannot be used yet");
+});
+
+test("the next account is the one the forecast itself goes to: a refill on the way changes who is first", () => {
+  const s = [...readings("alice", 10, 100, (ago) => 80 - 4 * ago), ...readings("bob", 10, 1, () => 90), ...readings("carol", 10, 30, () => 50)];
+  assert.equal(must(forecastClaude(s, [now("alice", 80, 100), now("bob", 90, 1), now("carol", 50, 30)], NOW)).next, "claude:carol");
+});
+
+test("the slow end of the range reaches the refill first: no latest time to empty", () => {
+  const f = must(forecastClaude(readings("alice", 10, 5, (ago) => 90 - 2.5 * ago), [now("alice", 90, 5)], NOW));
+  assert.ok(Math.abs((must(f.emptyAt).at - NOW) / H - 4) < 0.1);
+  assert.equal(must(f.emptyAt).to, undefined);
+});
+
+test("empty after a refill: the refill that ends it is the one after, not the end of the forecast", () => {
+  const out = must(must(forecastClaude(readings("alice", 20, 2, (ago) => 80 - 4 * ago), [now("alice", 80, 2)], NOW)).allOut);
+  assert.ok(Math.abs((must(out.at) - NOW) / H - 27) < 0.5, String((must(out.at) - NOW) / H));
+  assert.deepEqual([out.refillAt, out.laterRefill], [NOW + 170 * H, true]);
+});
+
+test("the first reading after a long gap: the new week's use is no older than the new week", () => {
+  const read = (ago: number, usedPct: number, resetsInH: number): Sample => ({ at: NOW - ago * H, id: "claude:alice", window: "week", usedPct, resetsAt: NOW + resetsInH * H });
+  const f = must(forecastClaude([read(48, 90, -1), read(0, 10, 167)], [now("alice", 10, 167)], NOW));
+  assert.ok(f.nearPctPerHour > 5, `10% in the last hour: ${String(f.nearPctPerHour)}`);
+});
+
+test("one host read again is not recorded, but a rise it shows is a switch", () => {
+  const s = [...readings("alice", 10, 100, (ago) => 80 - 4 * ago), ...readings("bob", 10, 120, () => 20)].filter((x) => x.at < NOW);
+  assert.equal(must(forecastClaude(s, [now("alice", 80, 100), now("bob", 25, 120)], NOW)).inUse, "claude:bob");
+  const behind = must(forecastClaude(s, [now("alice", 60, 100), now("bob", 20, 120)], NOW));
+  assert.ok(behind.nearPctPerHour < 4.5, "a reading older than the recorded one is no refill");
+});
+
+test("an account signed in nowhere is not the one in use, unless a host was not read", () => {
+  const s = [...readings("alice", 10, 100, (ago) => (ago < 0.2 ? 90 : 85)), ...readings("bob", 10, 120, (ago) => (ago < 0.3 ? 21 : 20))];
+  assert.equal(must(forecastClaude(s, [now("bob", 21, 120)], NOW)).inUse, "claude:bob");
+  assert.equal(must(forecastClaude(s, [now("bob", 21, 120)], NOW, { partial: true })).inUse, "claude:alice");
+});
+
 test("too few readings, or no Claude account: no forecast", () => {
+  const old = { at: NOW - 100 * H, id: "claude:alice", window: "week", usedPct: 50, resetsAt: NOW + 20 * H };
+  assert.equal(forecastClaude([old, { ...old, id: "claude:bob", at: NOW, usedPct: 95 }], [now("bob", 95, 20)], NOW), undefined, "another account's old reading measures nothing");
   assert.equal(forecastClaude(switched().filter((s) => s.at > NOW - 10 * 60_000), switchedNow, NOW), undefined);
   assert.equal(forecastClaude([], switchedNow, NOW), undefined);
   assert.equal(forecastClaude([{ at: NOW - H, id: "codex:x", window: "week", usedPct: 5 }], [], NOW), undefined);
 });
 
-// The replay: at every reading of the recording, forecast every account's use ahead and compare it with what was read
+// The replay: every 15 minutes of the recording, forecast every account's use ahead and compare it with what was read
 // then. "Before" is each account on its own, a straight line through its last six hours.
 test("replayed over real use, it is closer than one line per account, 1, 3 and 6 hours ahead", () => {
   const all = recording();

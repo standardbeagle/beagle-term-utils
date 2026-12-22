@@ -1,7 +1,7 @@
 // Every AI account the fleet is signed in to, once each, with how much of each usage window is left.
 
 import { type Burn, burnOf, type Sample } from "./burn.ts";
-import { type ClaudeForecast, type Estimate, forecastClaude, type ForecastOptions } from "./forecast.ts";
+import { type ClaudeForecast, type Estimate, forecastClaude, type ForecastOptions, orderRank } from "./forecast.ts";
 import type { Account, ProbeResult, Tool, UsageWindow } from "./probe.ts";
 
 export interface HostProbe {
@@ -22,6 +22,8 @@ export interface AccountView extends Account {
   readonly burn?: Burn;
   /** A Claude account's part in the forecast for all of them (forecast.ts); absent with too few readings. */
   readonly use?: AccountUse;
+  /** A Claude account's place in the user's order (config claudeOrder), when it names it. */
+  readonly rank?: number;
 }
 
 /** What the Claude forecast says about one account. */
@@ -190,20 +192,28 @@ function useOf(a: AccountView, f: ClaudeForecast): AccountUse | undefined {
   };
 }
 
+/** Until when a full shorter limit (5 h) stops the account. A scoped one (one model's share) does not. */
+function blockOf(a: AccountView): { blockedUntil?: number } {
+  const ends = a.windows.flatMap((w) => (w.name !== "week" && w.scope === undefined && leftOf(w) === 0 && w.resetsAt !== undefined ? [w.resetsAt] : []));
+  return ends.length === 0 ? {} : { blockedUntil: Math.max(...ends) };
+}
+
 /** The model with what the recorded readings say about the time ahead: for the Claude accounts one forecast together
  * (forecast.ts), for every other account the burn on its binding window (burn.ts). */
 export function withBurn(m: UsageModel, samples: readonly Sample[], now: number, opts: ForecastOptions = {}): UsageModel {
   const current = m.accounts.filter((a) => a.tool === "claude").map((a) => {
     const w = a.error === undefined ? a.windows.find((x) => x.name === "week") : undefined;
-    return { id: a.id, label: a.label, ...(w?.usedPct === undefined ? {} : { usedPct: w.usedPct }), ...(w?.resetsAt === undefined ? {} : { resetsAt: w.resetsAt }) };
+    return { id: a.id, label: a.label, ...(w?.usedPct === undefined ? {} : { usedPct: w.usedPct }), ...(w?.resetsAt === undefined ? {} : { resetsAt: w.resetsAt }), ...blockOf(a) };
   });
-  const claude = current.length === 0 ? undefined : forecastClaude(samples, current, now, opts);
+  const claude = current.length === 0 ? undefined : forecastClaude(samples, current, now, { ...opts, partial: m.hostErrors.length > 0 });
   const { claude: _was, ...model } = m;
   return {
     ...model,
     ...(claude === undefined ? {} : { claude }),
     accounts: m.accounts.map((a) => {
-      const { burn: _burn, use: _use, ...rest } = a;
+      const { burn: _burn, use: _use, rank: _rank, ...read } = a;
+      const rank = a.tool === "claude" ? orderRank(opts.order ?? [], a.label) : undefined;
+      const rest = { ...read, ...(rank === undefined ? {} : { rank }) };
       if (a.binding === undefined || a.error !== undefined) return rest;
       const use = a.tool === "claude" && claude !== undefined ? useOf(a, claude) : undefined;
       const window = a.binding.name;

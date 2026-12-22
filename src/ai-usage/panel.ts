@@ -26,7 +26,7 @@ import { choose, filterBar, token } from "../lib/filter.ts";
 import { html, type Html, inTime } from "../lib/html.ts";
 import { type AccountView, leftOf, TOOL_ORDER, type UsageModel } from "./model.ts";
 import { HOLIDAY_RESET_DEADLINE, HOLIDAY_RESET_ENDS, NO_NOTES, type AccountNotes } from "./notes.ts";
-import { claudeTogether, paceReport, utcClock } from "./pace.ts";
+import { claudeTogether, paceReport, type PaceReport, utcClock } from "./pace.ts";
 import type { Tool, UsageWindow } from "./probe.ts";
 import { hostsText } from "./render.ts";
 import { readingTone } from "./status-line.ts";
@@ -217,13 +217,22 @@ ${sw.value === "" ? html`<td class="none"></td>` : html`<td class="act">${sw}</t
 </tr>`;
 }
 
+/** How long the Claude accounts last together, with what they have used. */
+function togetherWords(p: PaceReport, now: number): Html {
+  const t = p.claude;
+  if (t === undefined) return html``;
+  const away = t.count - t.signedIn;
+  return html`<div class="use-w"><b>${togetherUsed(t)}</b>${away === 0 ? "" : ` (${String(away)} signed in nowhere now)`}: ${togetherLasts(t, now)} <span class="muted">est.</span></div>`;
+}
+
 /** The Claude account to use now, and why, against the one this host is on. */
 function useNow(m: UsageModel, now: number, opts: PanelOptions): Html {
   if (!m.accounts.some((a) => a.tool === "claude")) return html``;
   const p = paceReport(m, now);
   const id = p.pick ?? p.fallback;
   const a = m.accounts.find((x) => x.id === id);
-  if (a === undefined) return html`<section class="use bad"><div class="use-h"><span class="eyebrow">Use now · Claude</span><b>No Claude account has room</b></div></section>`;
+  if (a === undefined) return html`<section class="use bad"><div class="use-h"><span class="eyebrow">Use now · Claude</span><b>No Claude account has room</b></div>
+${togetherWords(p, now)}</section>`;
   const r = readingOf(a, now);
   const cur = m.accounts.find((x) => x.tool === "claude" && x.error === undefined && inUseHere(x, m.here));
   const why = p.pick === undefined
@@ -232,7 +241,7 @@ function useNow(m: UsageModel, now: number, opts: PanelOptions): Html {
     : "of the Claude accounts under their pace, it refills first";
   const lost = unusedAtRefill(r, now);
   // After it: the next by the same rule, room under its pace, then your order, then the soonest refill.
-  const place = (x: AccountView): number => m.claude?.accounts.find((c) => c.id === x.id)?.rank ?? Number.MAX_SAFE_INTEGER;
+  const place = (x: AccountView): number => x.rank ?? Number.MAX_SAFE_INTEGER;
   const nextAcct = p.accounts
     .filter((x) => x.tool === "claude" && x.id !== a.id && x.roomPct > 0 && !x.blocked)
     .flatMap((x) => m.accounts.filter((y) => y.id === x.id))
@@ -243,9 +252,7 @@ function useNow(m: UsageModel, now: number, opts: PanelOptions): Html {
       : c.emptyAt !== undefined ? html`; it runs out ~${when(roughly(c.emptyAt), now)} <span class="muted">est.</span>` : c.state === undefined ? html`` : html`, ${c.state}`;
     return html`<div class="use-w">This host${m.here === undefined ? "" : ` (${m.here})`} is on <b>${shortName(cur.label)}</b>${c.usedPct === undefined ? "" : `, ${String(Math.round(c.usedPct))}% used`}${tail}</div>`;
   })();
-  const t = p.claude;
-  const away = t === undefined ? 0 : t.count - t.signedIn;
-  const together = t === undefined ? html`` : html`<div class="use-w"><b>${togetherUsed(t)}</b>${away === 0 ? "" : ` (${String(away)} signed in nowhere now)`}: ${togetherLasts(t, now)} <span class="muted">est.</span></div>`;
+  const together = togetherWords(p, now);
   return html`<section class="use${p.pick === undefined ? " warn" : ""}">
 <div class="use-h"><span class="eyebrow">Use now · Claude</span><b class="use-n" title="${a.label}">${shortName(a.label)}</b>${stateBadge(r, now)}${inUseHere(a, m.here) ? html`<span class="tag">signed in here</span>` : ""}</div>
 <div class="use-w">${r.usedPct === undefined ? "" : html`<b>${String(Math.round(r.usedPct))}% used</b>`}${r.resetsAt === undefined ? "" : html` · refills ${when(r.resetsAt, now)}`}${lost === undefined ? "" : html` · <b class="info">~${String(lost.pct)}% goes unused</b> <span class="muted">est.</span>, at the refill`}</div>

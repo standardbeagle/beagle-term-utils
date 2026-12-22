@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { acct, fleet, H, NOW, probe, week } from "./fixture.test-util.ts";
-import { buildModel } from "./model.ts";
+import { buildModel, withBurn } from "./model.ts";
 import { HOLIDAY_RESET_ENDS, parseNotes } from "./notes.ts";
 import { renderPanel, unusedAtRefill } from "./panel.ts";
 import { readingOf } from "./words.ts";
@@ -15,6 +15,13 @@ test("use now: the pace pick by name, why, and its refill in the reader's local 
   assert.match(use, /<b>96% used<\/b> · refills <time data-local="/);
   assert.match(use, /This host \(hub\) is on <b>alice<\/b>, 86% used; it runs out in ~3-6h /, "and what it is switching away from");
   assert.match(use, /<b>3 Claude accounts together: 94% used, 69% expected by now<\/b>: all empty in ~4h-2d, next refill in ~8h /, "one answer for all of them");
+});
+
+test("no Claude account has room: still says how long until there is", () => {
+  const m = buildModel([probe("hub", ["a", "b"].map((x) => acct({ id: `claude:${x}`, label: `${x}@example.com`, windows: [week(100, "2026-12-24T16:00:00Z")] })))], NOW, "hub");
+  const at = (h: number) => m.accounts.map((a) => ({ at: NOW - h * H, id: a.id, window: "week", usedPct: 100, resetsAt: Date.parse("2026-12-24T16:00:00Z") }));
+  const html = renderPanel(withBurn(m, [...at(1), ...at(0)], NOW), NOW).value;
+  assert.match(between(html, '<section class="use', "</section>"), /No Claude account has room.*2 Claude accounts together: 100% used.*all empty now, next refill in ~3d/s);
 });
 
 test("Switch to this account: only with claude-switch here, never on the account already in use here", () => {

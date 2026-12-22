@@ -58,7 +58,7 @@ export interface WindowPace {
   readonly rateFrom?: "recent" | "period";
   /** When it runs dry at that rate (absent with no rate, or a rate of 0 or less). */
   readonly dryAt?: number;
-  /** The range that time is given with, where the projection has one. */
+  /** The range that time is given with, where the projection has one; no `dryTo` when a slower rate lasts to the reset. */
   readonly dryFrom?: number;
   readonly dryTo?: number;
   /** It runs dry before its deadline, at that rate. */
@@ -113,8 +113,8 @@ export interface ClaudeTogether {
   readonly linePct: number;
   readonly state: PaceState;
   /** When all are empty at once within a week: `at` absent when only a faster rate gets there, `to` when a slower one
-   * does not. */
-  readonly out?: { readonly from: number; readonly at?: number; readonly to?: number; readonly refillAt: number };
+   * does not. `refillAt` ends it; `laterRefill` when other accounts refill before that. */
+  readonly out?: { readonly from: number; readonly at?: number; readonly to?: number; readonly refillAt: number; readonly laterRefill?: true };
 }
 
 function isWeekly(w: UsageWindow): boolean {
@@ -151,7 +151,7 @@ export function windowPace(w: UsageWindow, share: number, now: number, burn: Bur
     targetPctPerHour: 100 / (span / H),
     ...rate,
     ...(dryAt === undefined ? {} : { dryAt }),
-    ...(pooled && left > 0 && use.emptyAt !== undefined ? { dryFrom: use.emptyAt.from, dryTo: use.emptyAt.to } : {}),
+    ...(pooled && left > 0 && use.emptyAt !== undefined ? { dryFrom: use.emptyAt.from, ...(use.emptyAt.to === undefined ? {} : { dryTo: use.emptyAt.to }) } : {}),
     drysEarly: dryAt !== undefined && dryAt < deadline && dryAt < w.resetsAt,
   };
 }
@@ -218,7 +218,7 @@ export function claudeTogether(m: UsageModel, now: number): ClaudeTogether | und
  * one host can start), never the report. */
 export function paceReport(m: UsageModel, now: number, among?: ReadonlySet<string>): PaceReport {
   const accounts = m.accounts.flatMap((a) => accountPace(a, now) ?? []);
-  const ranks = new Map(m.claude?.accounts.map((a) => [a.id, a.rank]));
+  const ranks = new Map(m.accounts.map((a) => [a.id, a.rank]));
   const rank = (p: AccountPace): number => ranks.get(p.id) ?? Number.MAX_SAFE_INTEGER;
   const claudeAll = claudeTogether(m, now);
   const claude = accounts.filter((p) => p.tool === "claude" && (among === undefined || among.has(p.id)))

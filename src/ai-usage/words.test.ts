@@ -11,7 +11,7 @@ import { renderText } from "./render.ts";
 import { ITEM_CHARS, statusText, statusTone, textWidth } from "./status-line.ts";
 import { statusRich } from "./status-rich.ts";
 import { MAX_TITLE, statusTooltip, WRAP } from "./tooltip.ts";
-import { leadOf, MARK, rangeRough, readingOf, togetherLasts, usedBar } from "./words.ts";
+import { emptyRough, leadOf, MARK, rangeRough, readingOf, togetherLasts, usedBar } from "./words.ts";
 
 const m = fleet();
 
@@ -176,6 +176,8 @@ test("how long all of them last: out for sure, maybe, or not", () => {
   assert.equal(togetherLasts({ ...t, out: { from: NOW + 5 * H, at: NOW + 8 * H, to: NOW + 11 * H, refillAt: NOW + 20 * H } }, NOW), "all empty in ~5-11h, next refill in ~20h");
   assert.equal(togetherLasts({ ...t, out: { from: NOW + 30 * H, refillAt: NOW + 40 * H } }, NOW), "enough at this rate; all empty in ~30h if work speeds up");
   assert.equal(togetherLasts({ ...t, out: { from: NOW + 30 * H, at: NOW + 45 * H, refillAt: NOW + 72 * H } }, NOW), "could be all empty in ~45h, or last if work slows; next refill in ~3d");
+  assert.equal(togetherLasts({ ...t, out: { from: NOW + 18 * H, at: NOW + 27 * H, to: NOW + 40 * H, refillAt: NOW + 170 * H, laterRefill: true } }, NOW), "all empty in ~18-40h, next refill after that in ~7d");
+  assert.equal(emptyRough({ emptyAt: NOW + 4 * H, emptyFrom: NOW + 3 * H }, NOW), "~3h+", "at a slower rate it lasts to its reset");
   assert.equal(togetherLasts(t, NOW), "enough for the next 7 days, refills included");
   assert.equal(togetherLasts({ ...t, state: "empty", out: { from: NOW, at: NOW, to: NOW, refillAt: NOW + 3 * H } }, NOW), "all empty now, next refill in ~3h");
 });
