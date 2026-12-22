@@ -1,0 +1,48 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { decide, serverView, timerUnits } from "./service.ts";
+
+const view = (running: string[], owner?: string, daemon = "d1") => ({ daemonInstanceId: daemon, running: new Set(running), itemOwnerOp: owner });
+
+test("the watcher it started and that still runs on the same server is left alone", () => {
+  assert.deepEqual(decide({ operationId: "op-a", daemonInstanceId: "d1" }, view(["op-a"], "op-a")), { kind: "running", op: { operationId: "op-a", daemonInstanceId: "d1" } });
+});
+
+test("a restarted server reuses nothing: an id from the old one is started again", () => {
+  assert.deepEqual(decide({ operationId: "op-a", daemonInstanceId: "d0" }, view(["op-a"], undefined, "d1")), { kind: "start" });
+});
+
+test("a watcher started by hand, owning the item, is adopted instead of doubled", () => {
+  assert.deepEqual(decide(undefined, view(["op-h"], "op-h")), { kind: "adopt", op: { operationId: "op-h", daemonInstanceId: "d1" } });
+  assert.deepEqual(decide({ operationId: "op-gone", daemonInstanceId: "d1" }, view(["op-h"], "op-h")).kind, "adopt");
+});
+
+test("nothing running and no item: start one; an item whose owner ended does not count", () => {
+  assert.deepEqual(decide(undefined, view([])), { kind: "start" });
+  assert.deepEqual(decide(undefined, view([], "op-dead")), { kind: "start" });
+});
+
+test("bctl's op list and status list read into a server view", () => {
+  const v = serverView(
+    { daemonInstanceId: "d1", operations: [
+      { operationId: "op-a", state: "running", done: false },
+      { operationId: "op-b", state: "exited", done: true },
+    ] },
+    { items: [{ key: "ai-usage", ownerProcessId: "a" }, { key: "other", ownerProcessId: "x" }] },
+  );
+  if (v === undefined) throw new Error("no view");
+  assert.equal(v.daemonInstanceId, "d1");
+  assert.deepEqual([...v.running], ["op-a"]);
+  assert.equal(v.itemOwnerOp, "op-a");
+  assert.equal(serverView(undefined, undefined), undefined, "no server: nothing is decided");
+  assert.equal(serverView({ daemonInstanceId: "d1", operations: [] }, [])?.itemOwnerOp, undefined);
+});
+
+test("the timer carries the instance name only, never a token, and runs ensure every minute", () => {
+  const u = timerUnits("/home/u/.local/bin/ai-usage", "dev");
+  assert.match(u.service, /^ExecStart=\/home\/u\/\.local\/bin\/ai-usage service ensure$/m);
+  assert.match(u.service, /^Environment=BEAGLETERM_INSTANCE=dev$/m);
+  assert.doesNotMatch(u.service, /TOKEN|SOCKET/);
+  assert.match(u.timer, /^OnUnitActiveSec=1min$/m);
+  assert.doesNotMatch(timerUnits("/x", undefined).service, /Environment=/);
+});

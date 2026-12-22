@@ -136,12 +136,15 @@ test("the rich item says the same: the lead's segment and section first, in used
   assert.equal(statusRich(m, NOW, WIDE).segments?.length, 6);
 });
 
-test("a long name gives up the bar first, then letters — never the words", () => {
+test("a long name gives up letters first, then the bar — never the words", () => {
   const long = fleet();
   const renamed = { ...long, accounts: long.accounts.map((a) => (a.id === "claude:alice" ? { ...a, label: "averyveryverylongname@example.com" } : a)) };
   const line = statusText(renamed, NOW, NORMAL);
   assert.ok(textWidth(line) <= ITEM_CHARS, line);
-  assert.match(line, /^✻ avery\S*… 86% used · ~4h to empty$/);
+  assert.match(line, /^✻ avery\S*… ▰▰▰┃▰▰▱ 86% used · ~4h to empty$/, "the bar stays; the name is cut");
+  const twelve = statusText({ ...long, accounts: long.accounts.map((a) => (a.id === "claude:alice" ? { ...a, label: "fredericksen@example.com" } : a)) }, NOW, NORMAL);
+  assert.equal(twelve, "✻ freder… ▰▰▰┃▰▰▱ 86% used · ~4h to empty");
+  assert.ok(textWidth(twelve) <= ITEM_CHARS);
   assert.equal(statusText({ ...long, accounts: long.accounts.map((a) => (a.id === "claude:alice" ? { ...a, label: "beatrix@example.com" } : a)) }, NOW, NORMAL),
     "✻ beatrix ▰▰▰┃▰▰▱ 86% used · ~4h to empty", "a seven-letter name keeps its bar");
 });
