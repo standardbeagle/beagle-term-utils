@@ -95,6 +95,7 @@ test("an account signed in nowhere keeps the 5 h limit it was last read with", (
   const full: Sample = { at: NOW - H, id: "claude:bob", window: "5h", usedPct: 100, resetsAt: NOW + 4 * H };
   assert.equal(must(forecastClaude([...s, full], [now("alice", 98, 100)], NOW)).next, undefined);
   assert.equal(must(forecastClaude([...s, full], [now("alice", 98, 100), { id: "claude:bob", label: "bob" }], NOW)).next, undefined, "signed in, but not read");
+  assert.equal(must(forecastClaude(s, [now("alice", 98, 100), { id: "claude:bob", label: "bob", blockedUntil: NOW + 4 * H }], NOW)).next, undefined, "only its 5 h limit read");
   assert.equal(must(forecastClaude([...s, full, { ...full, at: NOW, usedPct: 10 }], [now("alice", 98, 100)], NOW)).next, "claude:bob");
 });
 

@@ -295,7 +295,8 @@ export function forecastClaude(samples: readonly Sample[], current: readonly Cur
     const label = c?.label ?? opts.known?.get(id);
     const place = orderRank(opts.order ?? [], label);
     const limit = fiveHours.get(id);
-    const blockedUntil = c?.usedPct !== undefined ? c.blockedUntil : limit !== undefined && limit.usedPct >= 100 ? limit.resetsAt : undefined;
+    const recorded = limit !== undefined && limit.usedPct >= 100 ? limit.resetsAt : undefined;
+    const blockedUntil = c?.blockedUntil ?? (c?.usedPct === undefined ? recorded : undefined);
     accounts.push({
       id, ...(label === undefined ? {} : { label }), usedPct: Math.max(0, Math.min(100, usedPct)), resetsAt, signedIn: c !== undefined,
       ...(place === undefined ? {} : { rank: place }),
