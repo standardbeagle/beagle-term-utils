@@ -15,7 +15,7 @@ const OPUS = "claude-opus-5-5";
 type Json = Record<string, unknown>;
 
 const stamp = (at: number): string => new Date(at).toISOString();
-const base = (at: number): Json => ({ timestamp: stamp(at), sessionId: "s1", cwd: "/home/alice/work/shop" });
+const base = (at: number): Json => ({ timestamp: stamp(at), sessionId: "s1", cwd: "/home/me/work/shop" });
 interface Use { read?: number; write?: number; write1h?: number; input?: number; output?: number; model?: string }
 function reply(id: string, at: number, u: Use, content: Json[] = [{ type: "text", text: "ok" }]): Json {
   const [write, write1h] = [u.write ?? 0, u.write1h ?? 0];
