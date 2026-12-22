@@ -24,7 +24,7 @@ cd beagle-term-utils
 ./install.sh             # wrappers in ~/.local/bin: ai-usage, fleet-queue, journal
 ```
 
-In BeagleTerm, Settings › Add-ons › Browse installed then offers `ai-usage` and `fleet-queue`, off until you add one: added,
+In BeagleTerm, Settings › Add-ons › Browse programs then offers `ai-usage` and `fleet-queue`, off until you add one: added,
 it starts with BeagleTerm's session server and keeps its status-bar item up to date.
 
 `./install.sh --remove` takes them out again. `BIN=/somewhere ./install.sh` puts the wrappers elsewhere. To pin a

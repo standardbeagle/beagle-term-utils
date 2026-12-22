@@ -18,7 +18,7 @@ set -uo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN="${BIN:-$HOME/.local/bin}"
 CMDS=(fleet-queue ai-usage journal)
-# What BeagleTerm's Settings > Add-ons > Browse installed offers (its docs/features/addons.md). Offered only: nothing starts
+# What BeagleTerm's Settings > Add-ons > Browse programs offers (its docs/features/addons.md). Offered only: nothing starts
 # until you choose it there.
 OFFERS="${BEAGLE_PLUGINS_DIR:-$HOME/.beagleterm/plugins}/addon-offers"
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/beagle-term-utils"
