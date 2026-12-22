@@ -4,6 +4,9 @@ import { until } from "../lib/time.ts";
 import { type AccountView, leftOf, TOOL_NAME, TOOL_ORDER, type UsageModel } from "./model.ts";
 import { paceReport, utcClock } from "./pace.ts";
 import type { Tool, UsageWindow } from "./probe.ts";
+import { readConfig } from "../lib/config.ts";
+import { onPath, SWITCH_COMMAND } from "./act.ts";
+import { readNotes } from "./notes.ts";
 import { renderPanel } from "./panel.ts";
 import { inRough, LEGEND, readingOf, type Reading, shortName, usedBar, usedLine, whenLine } from "./words.ts";
 
@@ -109,7 +112,9 @@ const LOW = 10;
 
 /** The panel header's subtitle. */
 export function subText(m: UsageModel): string {
-  return `${String(m.accounts.length)} accounts on ${String(m.hostsProbed)} hosts`;
+  const unread = m.accounts.filter((a) => a.error !== undefined).length;
+  const read = m.hosts.filter((h) => h.error === undefined).length;
+  return `${String(m.accounts.length - unread)} accounts on ${String(read)} hosts${unread === 0 ? "" : ` · ${String(unread)} accounts not read`}`;
 }
 
 /** Each tool's account on this host (else its best) in a few words, for the terminal's status line: "claude 53% used · codex 38% used". */
@@ -122,9 +127,10 @@ export function brief(m: UsageModel): string {
   return parts.join(" · ");
 }
 
-/** The panel's contents (panel.ts). */
+/** The panel's contents (panel.ts), with what only this host knows: the account notes, the part-time hosts, and
+ * whether claude-switch is here. Read once per render: small local files. */
 export function renderBody(m: UsageModel, now: number): Html {
-  return renderPanel(m, now);
+  return renderPanel(m, now, { notes: readNotes(), partTime: readConfig().partTime, canSwitch: onPath(SWITCH_COMMAND) });
 }
 
 /** "alice@example.com" as "alice": the pinned line has room for a name, not an address. */

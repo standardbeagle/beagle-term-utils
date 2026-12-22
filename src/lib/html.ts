@@ -41,10 +41,16 @@ export function html(strings: TemplateStringsArray, ...parts: Part[]): Html {
 export const CSS = `
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#ffffff, #1b1d21); --fg: light-dark(#1d2025, #e4e6ea); --muted: light-dark(#5d6470, #9aa1ad);
-  --line: light-dark(#d9dde3, #343841); --card: light-dark(#f6f7f9, #23262c); --accent: light-dark(#245fc4, #6ea2ff);
-  --ok: light-dark(#17773f, #5cc98a); --info: light-dark(#245fc4, #6ea2ff); --warn: light-dark(#955800, #e0a54a);
-  --bad: light-dark(#b8323a, #ef7a80); --track: light-dark(#d9dee6, #3a3f48);
+  /* BeagleTerm's own tokens (global.css: its dark values; light ones chosen for AA on white), under the names the
+     window uses, so a frame looks like the window around it. The short names below are what these pages use. */
+  --surface-base: light-dark(#ffffff, #1e1e1e); --surface-raised: light-dark(#f5f6f8, #252526);
+  --text-primary: light-dark(#1d2025, #d4d4d4); --text-muted: light-dark(#5d6470, #9d9d9d);
+  --border: light-dark(#d9dde3, #3e3e42); --accent: light-dark(#245fc4, #569cd6);
+  --intent-success: light-dark(#17773f, #22c55e); --intent-info: light-dark(#245fc4, #3b82f6);
+  --intent-warning: light-dark(#955800, #eab308); --intent-error: light-dark(#b8323a, #ef4444);
+  --bg: var(--surface-base); --fg: var(--text-primary); --muted: var(--text-muted); --line: var(--border);
+  --card: var(--surface-raised); --ok: var(--intent-success); --info: var(--intent-info); --warn: var(--intent-warning);
+  --bad: var(--intent-error); --track: light-dark(#dfe3ea, #3a3d42);
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 12.5px/1.45 system-ui, sans-serif; }

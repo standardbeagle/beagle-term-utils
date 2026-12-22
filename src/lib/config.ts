@@ -3,6 +3,8 @@
 //   $BEAGLE_TERM_UTILS_CONFIG, else $XDG_CONFIG_HOME/beagle-term-utils/config.json (~/.config/... by default)
 //   {
 //     "machines": "~/fleet/machines.txt"     the machines list (lib/machines.ts); default: machines.txt beside this file
+//     "partTime": ["box4"]                      hosts that sleep by design part of the time: not answering is "asleep",
+//                                          never an error
 //   }
 //
 // A missing file is no settings, never an error: every view works on this host alone.
@@ -15,6 +17,8 @@ import { isRecord, parseJson, str } from "./json.ts";
 export interface Config {
   /** The machines list's path, absolute. */
   readonly machines: string;
+  /** Hosts that are off by design part of the time (a build distro that runs only in one mode). */
+  readonly partTime: readonly string[];
 }
 
 export function configFile(env: NodeJS.ProcessEnv = process.env): string {
@@ -35,7 +39,8 @@ export function parseConfig(text: string | undefined, file: string): Config {
   const v = text === undefined ? undefined : parseJson(text);
   const machines = isRecord(v) ? str(v, "machines") : undefined;
   const dir = dirname(file);
-  return { machines: machines === undefined || machines === "" ? join(dir, "machines.txt") : expandHome(machines, dir) };
+  const part = isRecord(v) && Array.isArray(v["partTime"]) ? v["partTime"].filter((x): x is string => typeof x === "string" && x !== "") : [];
+  return { machines: machines === undefined || machines === "" ? join(dir, "machines.txt") : expandHome(machines, dir), partTime: part };
 }
 
 export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {

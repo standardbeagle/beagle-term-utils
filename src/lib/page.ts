@@ -7,7 +7,7 @@
 // localStorage and sessionStorage are not available to keep such state; the page's variables are where it lives.
 //
 // The page keeps relative times (`data-ago`, `data-in`, see html.ts) and the live/stale status current with its
-// own clock, so an unchanged view needs no post to stay correct.
+// own clock, so an unchanged view needs no post to stay correct, and shows `data-local` times in the reader's zone.
 //
 // Filters and collapsing are the page's, with no round trip (markup from filter.ts):
 //   [data-filter=<name>]          a <select> (value) or a <button data-value=v> (toggles v) that sets filter <name>
@@ -220,6 +220,14 @@ const SCRIPT = String.raw`
     const now = Date.now();
     for (const el of document.querySelectorAll("[data-ago]")) {
       el.textContent = (el.dataset.pre || "") + duration(now - Number(el.dataset.ago));
+    }
+    // [data-local]: a time in the reader's own time zone ("Fri 18:00"; a week or more away, with its date:
+    // "Mon 28 Dec 22:00", so it cannot be read as this week's); the server only knows UTC.
+    for (const el of document.querySelectorAll("[data-local]")) {
+      const at = Number(el.dataset.local);
+      const d = new Date(at);
+      const far = Math.abs(at - Date.now()) >= 6 * 864e5;
+      el.textContent = d.toLocaleDateString("en-GB", far ? { weekday: "short", day: "numeric", month: "short" } : { weekday: "short" }).replace(",", "") + " " + d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
     }
     for (const el of document.querySelectorAll("[data-in]")) {
       const at = Number(el.dataset.in);
