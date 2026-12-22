@@ -147,11 +147,31 @@ fleet-queue --status --watch 30
   the same amount as a number, and when it runs empty: `✻ alice ▰▰▰┃▰▰▱ 86% used · ~4h to empty`. Without a
   projection the last part is the pace state (`under pace`, `on pace`, `over pace`, `empty`). One quantity, used,
   everywhere; the words are the same in the item, tooltip, `ai-usage pace`, the table and the alert (`words.ts`).
-  `narrow` drops the bar, `normal` drops the bar and then letters of the name before it would clip the time, `wide` is
-  every account. The rate is measured, never guessed: it needs two readings of the same window, in the same period, at
+  `narrow` drops the bar, `normal` gives up letters of the name first (`✻ freder… ▰▰▰┃▰▰▱ 86% used · ~4h to empty`)
+  and drops the bar only if that is still too long, `wide` is every account. The rate is measured, never guessed: it needs two readings of the same window, in the same period, at
   least 15 minutes apart, within the last 6 hours, else the week's average. The dot is that account's alone: `warn`
   over pace or projected empty before its reset, `bad` empty or projected empty within 6 hours;
 - clicking it opens the full view (`fleet-queue --open`, `ai-usage --open`) in a new terminal.
+- an item whose watcher is still alive but whose refresh has hung or keeps failing says so: past twice its interval
+  (at least 10 minutes) it turns `warn` and leads with its age, `⌛ 2h old · ✻ alice …`, until a refresh lands.
+
+### Keeping ai-usage's item up
+
+A status item goes with the terminal that set it, so a watcher started from a shell is gone after a restart.
+`ai-usage service install` makes keeping it ai-usage's own job:
+
+```
+ai-usage service install   # keep the item up from now on (and start it now)
+ai-usage service check     # exit 0 when the item's watcher is running
+ai-usage service remove    # stop keeping it, and stop the watcher
+```
+
+It runs the watcher as a BeagleTerm operation (`beaglectl op start --tag ai-usage-status -- ai-usage --status`), which
+lives in the session server rather than in a terminal. `install` hands it to BeagleTerm's add-on supervisor when this
+BeagleTerm has one (`beaglectl addon`); otherwise, on Linux, a systemd user timer runs `ai-usage service ensure` every
+minute (`~/.config/systemd/user/ai-usage-status.{service,timer}`). `ensure` is idempotent: a watcher already running
+on this session server (the one it started, or one started by hand that owns the `ai-usage` item) is kept, and only a
+missing one is started, so there is never more than one. The state model is `models/status-keeper.kdl`.
 
 `--open` is the view as a click wants it: the panel shows at once, from the view's latest reading
 (`~/.cache/fleet-views/<view>.latest.json`, which every collection writes, so the `--status` watcher keeps it a few

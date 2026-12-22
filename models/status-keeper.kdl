@@ -1,0 +1,56 @@
+// The life of ai-usage's --status watcher under its keeper (src/ai-usage/service.ts decide(), run by `ai-usage service
+// ensure` every minute from a systemd user timer until BeagleTerm add-ons keep it).
+//
+//   Down     no watcher: the status item is gone (it belongs to the process that set it)
+//   Kept     the watcher ensure started (or adopted) runs; its id is remembered with the server's instance
+//   ByHand   a watcher someone started by hand runs and owns the item; ensure has not seen it yet
+//   Stale    the server restarted under a Kept watcher: none runs, and the remembered id names the old server
+//
+// Events: the session server restarts (every operation ends; a remembered id names the old server), the watcher
+// crashes, someone starts one by hand, the keeper ticks. One copy at most, and a tick after any loss brings one back.
+//
+// Checked only: the rule is unit-tested in src/ai-usage/service.test.ts. models/unprotected/status-keeper.kdl trusts a
+// remembered id across a server restart (no instance check) and must fail never-down-after-a-tick.
+model "status-keeper"
+fixture "one-host"
+actor "timer" role="timer"
+
+machine "Watcher" {
+    state "Down" initial=#true observe="no ai-usage item in the status bar"
+    state "Kept" terminal=#true observe="one ai-usage item, refreshed every interval"
+    state "ByHand" observe="one ai-usage item, from a watcher started by hand"
+    state "Stale" observe="no ai-usage item; the keeper remembers an operation of the previous server"
+
+    field "copies" type="int" initial="0" observe="ai-usage --status watchers running"
+    field "ticksDown" type="int" initial="0" observe="keeper ticks that found it down and left it down"
+
+    instance "w" initial="Down"
+
+    action "tick" environment=#true description="the timer runs ai-usage service ensure" {
+        move from="Down" to="Kept" { set "copies" "copies + 1"; }
+        move from="Kept" to="Kept"
+        move from="ByHand" to="Kept"
+        move from="Stale" to="Kept" { set "copies" "copies + 1"; }
+        roles "timer"
+    }
+    action "startByHand" environment=#true description="someone runs bctl op start -- ai-usage --status while none runs" {
+        move from="Down" to="ByHand" { set "copies" "copies + 1"; }
+        move from="Stale" to="ByHand" { set "copies" "copies + 1"; }
+        roles "timer"
+    }
+    action "crash" environment=#true description="the watcher exits" {
+        move from="Kept" to="Down" { set "copies" "0"; }
+        move from="ByHand" to="Down" { set "copies" "0"; }
+        roles "timer"
+    }
+    action "serverRestarts" environment=#true description="the session server restarts: every operation ends" {
+        move from="Kept" to="Stale" { set "copies" "0"; }
+        move from="Stale" to="Stale"
+        move from="ByHand" to="Down" { set "copies" "0"; }
+        move from="Down" to="Down"
+        roles "timer"
+    }
+}
+
+invariant "one-copy" "w.copies <= 1"
+invariant "never-down-after-a-tick" "w.ticksDown == 0"

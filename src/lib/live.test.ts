@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Script } from "node:vm";
-import { changeKey, heartbeatMs, liveUntil, shouldPost, statusLine } from "./live.ts";
+import { ageText, changeKey, heartbeatMs, liveUntil, shouldPost, staleAfterMs, statusLine } from "./live.ts";
 import { pageHtml, pageScript } from "./page.ts";
 
 const NOW = 1_797_570_000_000;
@@ -53,4 +53,12 @@ test("the pinned line says how live it is, and markdown in names shows literally
   assert.match(pinLine("x", { ...live, mode: "stopped", stoppedAt: NOW }, NOW), /^■ stopped \d\d:\d\d · x$/);
   assert.match(pinLine("x", { ...live, mode: "snapshot" }, NOW), /^x · snapshot \d\d:\d\d$/);
   assert.equal(mdText("a_b*[c]"), "a\\_b\\*\\[c\\]");
+});
+
+test("data is stale after two intervals and never before ten minutes, and says how old in a few letters", () => {
+  assert.equal(staleAfterMs(60), 10 * 60_000, "a one-minute watcher is not stale after two missed minutes");
+  assert.equal(staleAfterMs(600), 20 * 60_000);
+  assert.equal(ageText(12 * 60_000), "12m");
+  assert.equal(ageText(3 * 3_600_000), "3h");
+  assert.equal(ageText(3 * 86_400_000), "3d");
 });
