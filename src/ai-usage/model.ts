@@ -168,15 +168,6 @@ export function parseLatest(v: unknown): UsageModel | undefined {
   return accountsOk && claudeOk ? (v as UsageModel) : undefined;
 }
 
-/** The names of the Claude accounts a model knows, the ones signed in nowhere included: an account signed out of keeps
- * its name in the next view. */
-export function claudeNames(m: UsageModel | undefined): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const a of m?.claude?.accounts ?? []) if (a.label !== undefined) out.set(a.id, a.label);
-  for (const a of m?.accounts ?? []) if (a.tool === "claude") out.set(a.id, a.label);
-  return out;
-}
-
 function useOf(a: AccountView, f: ClaudeForecast): AccountUse | undefined {
   if (!f.accounts.some((x) => x.id === a.id)) return undefined;
   const unusedPct = f.unusedPct[a.id];
