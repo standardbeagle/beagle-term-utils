@@ -53,6 +53,11 @@ test("a gap in the readings, or an early refill, is not scored as an error", () 
   assert.deepEqual(settled(r, [...steady, week(NOW + H, 0)], NOW + 2 * H).accounts[A]?.real, { 1: null });
   // Refilled and used again before the time it is checked at.
   assert.deepEqual(settled(r, [...steady, week(NOW + H, 0), week(NOW + 3 * H, 65)], NOW + 3 * H).accounts[A]?.real, { 1: null, 3: null });
+  // Refilled, and already past the old use at the next reading: only the refill time tells.
+  assert.deepEqual(settled(r, [...steady, week(NOW + H, 52, NOW + 168 * H)], NOW + 2 * H).accounts[A]?.real, { 1: null });
+  // A run that could not read the older readings settles nothing, so a later one still can.
+  const blind = settled(r, [week(NOW + H, 58)], NOW + 101 * H);
+  assert.deepEqual([blind.accounts[A]?.real, blind.emptied], [{}, undefined]);
 });
 
 test("a nearer reading that may still come is waited for", () => {
@@ -96,6 +101,16 @@ test("one row every 15 minutes, 30 days and MAX_ROWS at most, and a torn line co
     appendFileSync(file, `${one}\n`.repeat(MAX_ROWS + 5));
     recordEstimates(f, steady, NOW + 2 * EVERY_MS + KEEP_MS, file);
     assert.equal(readRows(file).length, MAX_ROWS);
+  });
+});
+
+test("a clock set back drops nothing", () => {
+  withFile((file) => {
+    const f = must(forecastClaude(steady, [], NOW));
+    recordEstimates(f, steady, NOW, file);
+    recordEstimates(f, steady, NOW - MIN, file);
+    recordEstimates(undefined, steady, NOW - H, file);
+    assert.deepEqual(readRows(file).map((x) => x.at), [NOW]);
   });
 });
 

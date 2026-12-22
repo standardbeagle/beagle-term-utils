@@ -208,6 +208,9 @@ test("a switch is timed by the new account's first rise, also in the reading whe
   assert.equal(must(forecastClaude(s, [], NOW)).switchedAt, NOW - 2 * H);
   assert.equal(must(forecastClaude([...s, w(-1, "claude:b", 9)], [], NOW)).switchedAt, NOW - 2 * H);
   assert.equal(must(forecastClaude(s.slice(0, 4), [], NOW)).switchedAt, undefined);
+  // One point on another account while the first goes on is no switch.
+  const still = [...s.slice(0, 4), w(-2, "claude:a", 95), w(-2, "claude:b", 1)];
+  assert.deepEqual([must(forecastClaude(still, [], NOW)).inUse, must(forecastClaude(still, [], NOW)).switchedAt], ["claude:a", undefined]);
 });
 
 test("replayed, both switches are seen within three readings", () => {

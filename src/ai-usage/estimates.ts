@@ -11,7 +11,7 @@ import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isRecord, parseJson } from "../lib/json.ts";
 import { burnOf, type Sample } from "./burn.ts";
-import { type ClaudeForecast, type Estimate, FORECAST_RULE, usedAhead } from "./forecast.ts";
+import { type ClaudeForecast, type Estimate, FORECAST_RULE, RESET_MOVED_MS, usedAhead } from "./forecast.ts";
 import { FULL_MS, KEEP_MS, readRecord, samplesFile } from "./samples.ts";
 
 const H = 3_600_000;
@@ -126,12 +126,13 @@ function readAt(g: Guess, own: readonly Sample[], made: number, t: number, now: 
   return refilled !== undefined && refilled <= best.at ? null : best.usedPct;
 }
 
-/** When the account was refilled before its time: less used than the reading before, with the week not over. */
+/** When the account was refilled before its time: less used than the reading before, or another refill time, with the
+ * week not over. */
 function earlyRefill(g: Guess, later: readonly Sample[]): number | undefined {
   let before = g.used;
   for (const s of later) {
     if (s.at >= g.resetsAt) return undefined;
-    if (s.usedPct < before - 1) return s.at;
+    if (s.usedPct < before - 1 || (s.resetsAt !== undefined && Math.abs(s.resetsAt - g.resetsAt) > RESET_MOVED_MS)) return s.at;
     before = s.usedPct;
   }
   return undefined;
@@ -139,7 +140,7 @@ function earlyRefill(g: Guess, later: readonly Sample[]): number | undefined {
 
 function emptiedAt(row: Row, own: readonly Sample[], now: number): number | null | undefined {
   const g = row.inUse === undefined ? undefined : row.accounts[row.inUse];
-  if (g === undefined) return undefined;
+  if (g === undefined || !goBackTo(own, row.at)) return undefined;
   const later = own.filter((s) => s.at > row.at);
   const refilled = earlyRefill(g, later) ?? g.resetsAt;
   for (const s of later) {
@@ -147,6 +148,12 @@ function emptiedAt(row: Row, own: readonly Sample[], now: number): number | null
     if (s.usedPct >= 100) return s.at;
   }
   return now >= g.resetsAt ? null : undefined;
+}
+
+/** Whether the readings go back to the one the estimate was made from. When they do not, as in a run that could not read
+ * the file, a refill in between would go unseen. */
+function goBackTo(own: readonly Sample[], made: number): boolean {
+  return own.some((s) => s.at <= made);
 }
 
 /** The row with what the readings now say happened. The readings are kept in full for FULL_MS; later ones are too
@@ -160,7 +167,8 @@ export function settle(row: Row, weeks: ReadonlyMap<string, readonly Sample[]>, 
         const known = g.real[h];
         const t = row.at + h * H;
         if (known !== undefined || t > now || now - t > FULL_MS) return known;
-        return readAt(g, weeks.get(id) ?? [], row.at, t, now);
+        const own = weeks.get(id) ?? [];
+        return goBackTo(own, row.at) ? readAt(g, own, row.at, t, now) : undefined;
       }),
     };
   }
@@ -185,10 +193,10 @@ export function readRows(file: string = estimatesFile()): Row[] {
 export function recordEstimates(f: ClaudeForecast | undefined, samples: readonly Sample[], now: number, file: string = estimatesFile()): void {
   try {
     const found = readRows(file);
-    const rows = found.filter((r) => now - r.at <= KEEP_MS && r.at <= now);
-    const last = rows.at(-1);
-    if (last !== undefined && now - last.at < EVERY_MS) return;
-    if (f === undefined && found.length === 0) return;
+    const last = found.at(-1);
+    if (last === undefined ? f === undefined : Math.abs(now - last.at) < EVERY_MS) return;
+    // A row from a time still to come (the clock was wrong) goes when there is a new one to add; until then it is kept.
+    const rows = found.filter((r) => now - r.at <= KEEP_MS && (r.at <= now || f === undefined));
     const weeks = weeksOf(samples);
     const all = [...rows.map((r) => settle(r, weeks, now)), ...(f === undefined ? [] : [rowOf(f, samples, now)])].slice(-MAX_ROWS);
     mkdirSync(dirname(file), { recursive: true });

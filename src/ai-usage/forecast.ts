@@ -36,7 +36,7 @@ const IN_USE_MS = 24 * H;
 /** An account last read longer ago than this is no longer counted. */
 const FORGET_MS = WEEK;
 /** A reset that moved by more than this is a new week, even if the percentage did not drop. */
-const RESET_MOVED_MS = H;
+export const RESET_MOVED_MS = H;
 const UNRANKED = Number.MAX_SAFE_INTEGER;
 
 /** An estimated time and its range. */
@@ -141,11 +141,16 @@ function lastRisen(rises: readonly Rise[], now: number, used: (id: string) => nu
   return best?.id;
 }
 
-/** When the work moved to `inUse`: its first rise after the last one of any other account, or in the same reading. */
-function switchTime(rises: readonly Rise[], inUse: string | undefined): number | undefined {
-  const others = Math.max(...rises.filter((r) => r.id !== inUse).map((r) => r.at));
-  const first = Math.min(...rises.filter((r) => r.id === inUse && r.at >= others).map((r) => r.at));
-  return Number.isFinite(others) && Number.isFinite(first) ? first : undefined;
+/** When the work last moved to `inUse` from another account, by the one that `lastRisen` names at each reading. */
+function switchTime(rises: readonly Rise[], inUse: string | undefined, used: (id: string) => number): number | undefined {
+  let holder: string | undefined;
+  let moved: number | undefined;
+  for (const at of [...new Set(rises.map((r) => r.at))].sort((a, b) => a - b)) {
+    const id = lastRisen(rises.filter((r) => r.at === at), at, used);
+    if (holder !== undefined && id !== holder) moved = at;
+    holder = id;
+  }
+  return holder === inUse ? moved : undefined;
 }
 
 /** An account's place in config claudeOrder, whose entries are labels or the start of one ("alice" for
@@ -327,7 +332,7 @@ export function forecastClaude(samples: readonly Sample[], current: readonly Cur
   const usedBy = new Map(canBeInUse.map((a) => [a.id, a.usedPct]));
   const inUse = lastRisen(rises.filter((r) => usedBy.has(r.id)), now, (id) => usedBy.get(id) ?? 0);
 
-  const switchedAt = switchTime(rises, inUse);
+  const switchedAt = switchTime(rises, inUse, (id) => usedBy.get(id) ?? 0);
 
   accounts.sort((a, b) =>
     Number(b.id === inUse) - Number(a.id === inUse) || Number(a.usedPct >= 100) - Number(b.usedPct >= 100) || byTurn(a, b));
