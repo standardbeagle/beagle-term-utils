@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { findBeaglectl } from "../lib/beaglectl.ts";
-import { decide, lastRunFailed, serverView, startArgs, timerUnits } from "./service.ts";
+import { addonIn, decide, lastRunFailed, leftovers, serverView, startArgs, timerUnits } from "./service.ts";
 
 const view = (running: string[], owner?: string, daemon = "d1") => ({ daemonInstanceId: daemon, running: new Set(running), itemOwnerOp: owner });
 
@@ -24,6 +24,21 @@ test("a watcher started by hand, owning the item, is adopted instead of doubled"
 test("nothing running and no item: start one; an item whose owner ended does not count", () => {
   assert.deepEqual(decide(undefined, view([])), { kind: "start" });
   assert.deepEqual(decide(undefined, view([], "op-dead")), { kind: "start" });
+});
+
+test("once the add-on runs, the timer's watcher and one started by hand end; the add-on's own never does", () => {
+  const kept = { operationId: "op-timer", daemonInstanceId: "d1" };
+  assert.deepEqual(leftovers(kept, view(["op-timer", "op-hand", "op-new"], "op-hand"), "new"), ["op-timer", "op-hand"]);
+  assert.deepEqual(leftovers(kept, view(["op-timer"], "op-timer"), "new"), ["op-timer"], "once each");
+  assert.deepEqual(leftovers(kept, view(["op-new"], "op-new"), "new"), [], "installed again: nothing left to end");
+  assert.deepEqual(leftovers({ ...kept, daemonInstanceId: "d0" }, view(["op-timer"]), "new"), [], "an id of an earlier server names nothing here");
+});
+
+test("the add-on is read by its name, with whether it is on and what it runs as", () => {
+  const list = { addons: [{ name: "other", enabled: true, processId: "x" }, { name: "ai-usage", enabled: true, processId: "p1" }] };
+  assert.deepEqual(addonIn(list), { on: true, processId: "p1" });
+  assert.equal(addonIn({ addons: [{ name: "ai-usage", enabled: false }] })?.on, false);
+  assert.equal(addonIn({ addons: [] }), undefined);
 });
 
 test("bctl's op list and status list read into a server view", () => {

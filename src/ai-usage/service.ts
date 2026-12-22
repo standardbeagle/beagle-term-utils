@@ -33,8 +33,10 @@ export const SERVICE_USAGE = `ai-usage service — keep the status-bar item runn
 
 It keeps it as a BeagleTerm add-on where BeagleTerm has add-ons (bctl addon), else with a systemd user timer.`;
 
-/** The add-on's name, the operation's name, and the status item's key. */
-export const ADDON = "ai-usage-status";
+/** The add-on's name, the one BeagleTerm itself offers it by: whoever adds it first, the other finds it there. */
+export const ADDON = "ai-usage";
+/** The timer's operation's name and tag, and the status item's key. */
+export const WATCHER = "ai-usage-status";
 export const ITEM_KEY = "ai-usage";
 const UNIT = "ai-usage-status";
 
@@ -64,6 +66,22 @@ export function decide(kept: KeptOp | undefined, server: ServerView): Decision {
     return { kind: "adopt", op: { operationId: owner, daemonInstanceId: server.daemonInstanceId } };
   }
   return { kind: "start" };
+}
+
+/** The add-on as `bctl addon list --json` says it: is it turned on, and the process it runs as (none yet: undefined). */
+export function addonIn(list: unknown): { readonly on: boolean; readonly processId: string | undefined } | undefined {
+  const all = isRecord(list) ? records(list, "addons") : Array.isArray(list) ? list.filter(isRecord) : [];
+  const mine = all.find((a) => str(a, "name") === ADDON);
+  return mine === undefined ? undefined : { on: mine["enabled"] !== false, processId: str(mine, "processId") };
+}
+
+/** The watchers that must end once the add-on keeps one: the server takes back only its own add-on's process, so the
+ * timer's (or one started by hand) would go on beside it and show everything twice. */
+export function leftovers(kept: KeptOp | undefined, server: ServerView, addonProcess: string): string[] {
+  const ours = `op-${addonProcess}`;
+  const remembered = kept?.daemonInstanceId === server.daemonInstanceId ? kept.operationId : undefined;
+  return [...new Set([remembered, server.itemOwnerOp])]
+    .filter((id): id is string => id !== undefined && id !== ours && server.running.has(id));
 }
 
 /** `bctl op list` and `bctl status list --json`, read into a ServerView. */
@@ -128,7 +146,7 @@ async function addonsAvailable(): Promise<boolean> {
  * replace cuts it off (`--once`: the keeper starts it again on the new server, and a re-run would be a second copy). */
 export function startArgs(bctlHelp: string, bin: string): string[] {
   const flags = ["--service", "--once"].filter((f) => bctlHelp.includes(`[${f}]`));
-  return ["op", "start", "--name", ADDON, ...flags, "--tag", ADDON, "--", bin, "--status"];
+  return ["op", "start", "--name", WATCHER, ...flags, "--tag", WATCHER, "--", bin, "--status"];
 }
 
 async function ensure(out: (s: string) => void): Promise<number> {
@@ -180,13 +198,33 @@ async function systemctl(args: readonly string[]): Promise<boolean> {
 async function install(out: (s: string) => void): Promise<number> {
   const bin = selfCommand();
   if (await addonsAvailable()) {
-    const r = await run(BEAGLECTL, ["addon", "add", ADDON, "--", bin, "--status"], { timeoutMs: 30_000 });
-    if (r.code !== 0 && !r.stderr.includes("exists")) {
-      out(`ai-usage service: bctl addon add failed: ${r.stderr.trim()}`);
+    // Who runs the watcher now: it is ended only once the add-on's own runs.
+    const file = stateFile();
+    const before = serverView(await bctlJson(["op", "list"]), await bctlJson(["status", "list", "--json"]));
+    if (addonIn(await bctlJson(["addon", "list", "--json"])) === undefined) {
+      // BeagleTerm asks the user in its window, for up to a minute: giving up sooner would leave an answer nobody hears.
+      out("ai-usage service: BeagleTerm may ask you in its window whether to add it");
+      const r = await run(BEAGLECTL, ["addon", "add", ADDON, "--", bin, "--status"], { timeoutMs: 90_000 });
+      if (r.code !== 0) {
+        out(`ai-usage service: not installed as an add-on, nothing changed: ${r.stderr.trim()}`);
+        return 1;
+      }
+    }
+    const now = addonIn(await bctlJson(["addon", "list", "--json"]));
+    if (now?.on !== true || now.processId === undefined) {
+      out(`ai-usage service: the add-on ${ADDON} ${now?.on === false ? "is turned off" : "is not running yet"}, so what kept the watcher is left as it was (bctl addon list says more)`);
       return 1;
     }
-    // The add-on starts it and takes back a watcher already running; the timer is no longer needed.
+    // The timer first: it would start the old one again.
     await removeTimer();
+    for (const id of before === undefined ? [] : leftovers(readKept(file), before, now.processId)) {
+      const ended = await run(BEAGLECTL, ["op", "cancel", id], { timeoutMs: 30_000 });
+      if (ended.code !== 0) {
+        out(`ai-usage service: the add-on runs, but the earlier watcher ${id} was not ended: ${ended.stderr.trim()}`);
+        return 1;
+      }
+    }
+    rmSync(file, { force: true });
     out("ai-usage service: installed as a BeagleTerm add-on (bctl addon list shows it)");
     return 0;
   }

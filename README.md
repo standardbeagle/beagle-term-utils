@@ -24,6 +24,9 @@ cd beagle-term-utils
 ./install.sh             # wrappers in ~/.local/bin: ai-usage, fleet-queue, journal
 ```
 
+In BeagleTerm, Settings › Add-ons › Browse programs then offers `ai-usage` and `fleet-queue`, off until you add one: added,
+it starts with BeagleTerm's session server and keeps its status-bar item up to date.
+
 `./install.sh --remove` takes them out again. `BIN=/somewhere ./install.sh` puts the wrappers elsewhere. To pin a
 version, check out a release tag before running `install.sh`; the wrappers run whatever the checkout holds.
 
@@ -178,7 +181,8 @@ ai-usage service remove    # stop keeping it, and stop the watcher
 
 It runs the watcher as a BeagleTerm operation (`beaglectl op start --tag ai-usage-status -- ai-usage --status`), which
 lives in the session server rather than in a terminal. `install` hands it to BeagleTerm's add-on supervisor when this
-BeagleTerm has one (`beaglectl addon`); otherwise, on Linux, a systemd user timer runs `ai-usage service ensure` every
+BeagleTerm has one (`beaglectl addon`, as the add-on `ai-usage`): BeagleTerm may ask you first, and once the add-on
+runs, the timer goes and the watcher it kept ends, so one is left. Declined, nothing changes. Otherwise, on Linux, a systemd user timer runs `ai-usage service ensure` every
 minute (`~/.config/systemd/user/ai-usage-status.{service,timer}`). `ensure` is idempotent: a watcher already running
 on this session server (the one it started, or one started by hand that owns the `ai-usage` item) is kept, and only a
 missing one is started, so there is never more than one. The state model is `models/status-keeper.kdl`.
