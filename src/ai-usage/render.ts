@@ -2,13 +2,13 @@ import { mdText } from "../lib/pin.ts";
 import { type Html, type Tone } from "../lib/html.ts";
 import { until } from "../lib/time.ts";
 import { type AccountView, leftOf, TOOL_NAME, TOOL_ORDER, type UsageModel } from "./model.ts";
-import { paceReport, utcClock } from "./pace.ts";
+import { claudeTogether, paceReport, utcClock } from "./pace.ts";
 import type { Tool, UsageWindow } from "./probe.ts";
 import { readConfig } from "../lib/config.ts";
 import { onPath, SWITCH_COMMAND } from "./act.ts";
 import { readNotes } from "./notes.ts";
 import { renderPanel } from "./panel.ts";
-import { inRough, LEGEND, readingOf, type Reading, shortName, usedBar, usedLine, whenLine } from "./words.ts";
+import { inRough, LEGEND, pickState, readingOf, type Reading, shortName, togetherLine, usedBar, usedLine, whenLine } from "./words.ts";
 
 export function toneOf(leftPct: number | undefined): Tone {
   if (leftPct === undefined) return "muted";
@@ -70,7 +70,7 @@ export function pickText(m: UsageModel, now: number): string | undefined {
   const a = m.accounts.find((x) => x.id === id);
   if (a === undefined) return r.accounts.some((p) => p.tool === "claude") ? "no Claude account has room under its pace" : undefined;
   const f = readingOf(a, now);
-  return `${r.pick === undefined ? "if one must start" : "use"} ${shortName(a.label)} · ${[f.state, usedLine(f, r.pick !== undefined), whenLine(f, now)].filter((x) => x !== undefined && x !== "").join(" · ")}`;
+  return `${r.pick === undefined ? "if one must start" : "use"} ${shortName(a.label)} · ${[pickState(f), usedLine(f, r.pick !== undefined), whenLine(f, now)].filter((x) => x !== undefined && x !== "").join(" · ")}`;
 }
 
 /** One account's state and when, for the table: "over pace · 86% used, 44% expected by now · empty ~Mon 20:14Z (in ~4h), …". */
@@ -82,6 +82,8 @@ export function renderText(m: UsageModel, now: number): string {
   const lines = [`AI usage · read ${utcClock(m.at)} — ${String(m.accounts.length)} accounts on ${String(m.hostsProbed)} hosts`];
   const pick = pickText(m, now);
   if (pick !== undefined) lines.push(`Claude · ${pick}`);
+  const together = claudeTogether(m, now);
+  if (together !== undefined) lines.push(togetherLine(together, now));
   for (const tool of TOOL_ORDER) {
     const accts = m.accounts.filter((a) => a.tool === tool);
     if (accts.length === 0) continue;
@@ -103,7 +105,7 @@ export function renderText(m: UsageModel, now: number): string {
   if (m.hostErrors.length > 0) {
     lines.push("", "hosts not read:", ...m.hostErrors.map((e) => `  ${e.host}: ${e.error}`));
   }
-  if (m.accounts.some((a) => readingOf(a, now).expectedPct !== undefined)) lines.push("", LEGEND);
+  if (together !== undefined || m.accounts.some((a) => readingOf(a, now).expectedPct !== undefined)) lines.push("", LEGEND);
   return lines.join("\n");
 }
 

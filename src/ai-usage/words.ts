@@ -8,13 +8,16 @@
 //   "over pace" / "on pace" / "under pace" / "empty" / "pace unknown"
 //   "empty in ~4h" / "empty ~Mon 20:15Z"   a projection at the rate named beside it ("3.3%/h now", "1.3%/h avg"),
 //                                          rounded to the quarter hour: an estimate, said as one
+//   "in use" / "not in use"       a Claude account's state once the readings tell (forecast.ts): Claude accounts are used
+//                                 one at a time, so only the one in use has a time to empty, "~3-6h to empty, then bob",
+//                                 and what is expected by now is said once, for all of them together (togetherLine)
 //   ┃ expected by now: …                   the legend, said wherever the mark is
 //
 // Pure: a model in, words out.
 
 import { roughly } from "./burn.ts";
 import { leftOf, TOOL_NAME, type AccountView, type UsageModel } from "./model.ts";
-import { accountPace, type AccountPace, type PaceState, utcClock } from "./pace.ts";
+import { accountPace, type AccountPace, type ClaudeTogether, type PaceState, utcClock } from "./pace.ts";
 
 /** The words for a pace state. */
 export const STATE_WORD: Readonly<Record<PaceState, string>> = {
@@ -24,6 +27,9 @@ export const STATE_WORD: Readonly<Record<PaceState, string>> = {
   empty: "empty",
   unknown: "pace unknown",
 };
+
+/** The words for a Claude account's turn, which take the place of its pace state. */
+export const USE_WORD = { now: "in use", idle: "not in use" } as const;
 
 const round = (x: number): string => String(Math.round(x));
 
@@ -39,6 +45,13 @@ export interface Facts {
   readonly state?: string;
   /** When it is projected to run empty at its current rate, when that is before its reset. */
   readonly emptyAt?: number;
+  /** The range of that estimate, where it has one. */
+  readonly emptyFrom?: number;
+  readonly emptyTo?: number;
+  /** A Claude account's turn: the one in use, or one waiting. */
+  readonly use?: "now" | "idle";
+  /** The account in use: the one to go to when it is empty. */
+  readonly next?: string;
   readonly resetsAt?: number;
   /** The rate the projection uses, percent an hour, and whether it is the period's average. */
   readonly ratePctPerHour?: number;
@@ -60,12 +73,16 @@ export interface Reading extends Facts {
 export function paceFacts(p: AccountPace): Facts {
   const w = p.pace;
   if (w === undefined) return { state: STATE_WORD[p.state] };
+  const empties = w.dryAt !== undefined && w.dryAt < w.resetsAt && p.state !== "empty";
   return {
     usedPct: w.usedPct,
     window: w.window,
-    expectedPct: w.linePct,
-    state: STATE_WORD[p.state],
-    ...(w.dryAt !== undefined && w.dryAt < w.resetsAt && p.state !== "empty" ? { emptyAt: w.dryAt } : {}),
+    // One Claude account's own line says nothing while the work moves from one to the next: they have a line together.
+    ...(p.use === undefined ? { expectedPct: w.linePct } : { use: p.use }),
+    state: p.use === undefined || p.state === "empty" ? STATE_WORD[p.state] : USE_WORD[p.use],
+    ...(empties ? { emptyAt: w.dryAt } : {}),
+    ...(empties && w.dryFrom !== undefined && w.dryTo !== undefined ? { emptyFrom: w.dryFrom, emptyTo: w.dryTo } : {}),
+    ...(p.next === undefined ? {} : { next: shortName(p.next) }),
     resetsAt: w.resetsAt,
     ...(w.ratePctPerHour === undefined ? {} : { ratePctPerHour: w.ratePctPerHour, rateIsAverage: w.rateFrom === "period" }),
   };
@@ -100,10 +117,11 @@ export function readingOf(a: AccountView, now: number): Reading {
   };
 }
 
-/** How worrying a reading is, for ordering: over pace (soonest empty first), then on, under, empty, unknown, unpaced. */
+/** How worrying a reading is, for ordering: the Claude account in use and those over pace (soonest empty first), then on, under, empty, unknown, unpaced. */
 function concern(r: Reading): [number, number] {
   const st = r.pace?.state;
   if (r.error !== undefined) return [6, 0];
+  if (st !== "empty" && r.use !== undefined) return r.use === "now" ? [0, r.emptyAt ?? Infinity] : [3, r.resetsAt ?? Infinity];
   if (st === "over") return [0, r.emptyAt ?? Infinity];
   if (r.pace === undefined && r.emptyAt !== undefined) return [1, r.emptyAt];
   if (st === "on") return [2, r.resetsAt ?? Infinity];
@@ -193,9 +211,53 @@ export function usedLine(r: Facts, picked = false): string {
   return r.expectedPct === undefined || r.state === STATE_WORD.empty ? used : `${used}, ${expectedText(r.expectedPct)}`;
 }
 
+/** The state of the account to use next: "use bob · not in use" would only say it twice. */
+export function pickState(r: Facts): string | undefined {
+  return r.use === "idle" ? undefined : r.state;
+}
+
+/** "~3-6h", "~8h-1d", or "~4h" where both ends round to the same: a range of durations. */
+export function rangeRough(from: number, to: number): string {
+  const a = roughly(Math.max(0, from));
+  const b = roughly(Math.max(0, to));
+  if (a === b) return a;
+  return `${a.at(-1) === b.at(-1) ? a.slice(0, -1) : a}-${b.replace("~", "")}`;
+}
+
+/** How long until it is empty: "~3-6h" with a range, else "~4h". */
+export function emptyRough(r: Facts, now: number): string | undefined {
+  if (r.emptyAt === undefined) return undefined;
+  return r.emptyFrom === undefined || r.emptyTo === undefined ? roughly(Math.max(0, r.emptyAt - now)) : rangeRough(r.emptyFrom - now, r.emptyTo - now);
+}
+
 /** "~4h to empty" (the item's room), from the projection: a duration to a guess, never the bare state word "empty". */
 export function emptyIn(r: Facts, now: number): string | undefined {
-  return r.emptyAt === undefined ? undefined : r.emptyAt <= now ? "empty now" : `${roughly(r.emptyAt - now)} to empty`;
+  return r.emptyAt === undefined ? undefined : r.emptyAt <= now ? "empty now" : `${emptyRough(r, now) ?? ""} to empty`;
+}
+
+/** What all Claude accounts have used together, against their budget: "4 Claude accounts together: 52% used, 44% expected by now". */
+export function togetherUsed(t: ClaudeTogether): string {
+  return `${t.count === 1 ? "the Claude account" : `${String(t.count)} Claude accounts together`}: ${usedText(t.usedPct)}, ${expectedText(t.linePct)}`;
+}
+
+/** How long they last together, against their refills. The slower and the faster end of the range decide how sure it is. */
+export function togetherLasts(t: ClaudeTogether, now: number): string {
+  const all = t.count === 1 ? "empty" : "all empty";
+  const o = t.out;
+  if (t.state === "empty") return `${all} now${o === undefined ? "" : `, next refill ${inRough(o.refillAt, now)}`}`;
+  if (o === undefined) return "enough for the next 7 days, refills included";
+  if (o.at === undefined) return `enough at this rate; ${all} in ${roughly(o.from - now)} if work speeds up`;
+  if (o.to === undefined) return `could be ${all} in ${roughly(o.at - now)}, or last if work slows; next refill ${inRough(o.refillAt, now)}`;
+  return `${all} in ${rangeRough(o.from - now, o.to - now)}, next refill ${inRough(o.refillAt, now)}`;
+}
+
+/** The tooltip's shorter line: how long they last, without what they have used. */
+export function togetherShort(t: ClaudeTogether, now: number): string {
+  return `${String(t.count)} Claude accounts: ${togetherLasts(t, now)}`;
+}
+
+export function togetherLine(t: ClaudeTogether, now: number): string {
+  return `${togetherUsed(t)} · ${togetherLasts(t, now)}`;
 }
 
 const QUARTER = 15 * 60_000;
@@ -215,6 +277,7 @@ export function whenLine(r: Facts, now: number): string {
   const reset = r.resetsAt === undefined ? undefined : `resets ${utcClock(r.resetsAt)}`;
   if (r.emptyAt !== undefined) {
     const later = r.resetsAt === undefined ? undefined : `resets ${inRough(r.resetsAt, now)}`;
+    if (r.emptyFrom !== undefined) return [`${emptyIn(r, now) ?? ""}${r.next === undefined ? "" : `, then ${r.next}`}`, later].filter((x) => x !== undefined).join(" · ");
     return [`${emptyIn(r, now) ?? ""}, est. ${estimateClock(r.emptyAt).slice(1)}`, later].filter((x) => x !== undefined).join(" · ");
   }
   if (reset === undefined || r.resetsAt === undefined) return "";

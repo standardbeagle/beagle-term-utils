@@ -26,8 +26,8 @@ const USAGE = `ai-usage — what is left on every AI account the fleet is signed
                           ai-usage --open. Falls back to --pin where beaglectl has no \`status set\`
   ai-usage --status --status-width narrow|normal|wide|<n>
                           how much the item shows: per account an icon, a bar of its tightest window, what is left
-                          and when it runs out at the rate of the last readings ("out in ~3h", once two readings at
-                          least 15 min apart exist). narrow: the worst account; normal (default): what fits in 80
+                          and when it runs out ("~3-6h to empty", an estimate, once readings at least 15 min apart
+                          exist). narrow: the worst account; normal (default): what fits in 80
                           characters, worst first; wide: every account
   ai-usage --open         the full view at once from the last reading any ai-usage made (the --status watcher's),
                           then refreshed and kept up to date until you close its panel (q stops it too)
@@ -38,7 +38,9 @@ it (default 10), --no-alerts turns them off. A paced account whose week reads is
 is empty.
 
 Over pace: an account projected empty an hour or more before its budget allows (Claude: 5/7 of its week;
-Codex: the whole week) raises one notice, hours ahead, and "back on pace" when it is. \`ai-usage pace\` says which
+Codex: the whole week) raises one notice, hours ahead, and "back on pace" when it is. Claude accounts are used one at a
+time, so only the one in use gets a time to empty; the others say "not in use", and one line says how long all of them
+last together. Which one comes next: the soonest reset, or your own order ("claudeOrder" in the config file). \`ai-usage pace\` says which
 Claude account a new session should use (ai-usage pace --help).
 
 Where the tokens go: \`ai-usage tokens\` reads every host's agent logs and says what the prompts were made of, what

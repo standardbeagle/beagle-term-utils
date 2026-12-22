@@ -98,7 +98,7 @@ export function paceAlerts(m: UsageModel, now: number): AlertReading {
   const active: Alert[] = report.accounts.filter(runsDryEarly).map((p) => ({
     key: `${PACE_KEY}${p.id}`,
     sig: "over",
-    title: `${TOOL_NAME[p.tool]} ${shortName(p.label)}: over pace · ${emptyIn(paceFacts(p), now) ?? "soon empty"}`,
+    title: `${TOOL_NAME[p.tool]} ${shortName(p.label)}: ${p.use === "now" ? "" : "over pace · "}${emptyIn(paceFacts(p), now) ?? "soon empty"}`,
     summary: paceSummary(p, now),
     severity: "warning",
   }));

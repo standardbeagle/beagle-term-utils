@@ -81,8 +81,10 @@ test("today: main over pace and dry by ~19:52Z, second on pace past its 5/7 poin
   assert.equal(r.pick, "claude:second", "resets soonest and has room: use it or lose it");
   assert.equal(r.overPace, false);
   const text = paceText(r, (id) => id);
-  assert.match(text, /^use claude:second · on pace · 96% used \(4% left\), 100% expected by now · ~7h to empty, est. Mon 20:30Z · resets in ~10h · the soonest reset with room under its pace$/m);
-  assert.match(text, /^claude claude:main: over pace · 80% used, 43% expected by now · ~6h to empty, est. Mon 20:00Z · resets in ~5d · 3\.4%\/h now$/m);
+  assert.match(text, /^use claude:second · 96% used \(4% left\) · resets Tue 00:00Z \(in ~10h\) · the soonest reset with room under its pace$/m);
+  assert.match(text, /^claude claude:main: in use · 80% used · ~4-9h to empty, then second · resets in ~5d · 3\.4%\/h now$/m);
+  assert.match(text, /^claude claude:second: not in use · 96% used · resets Tue 00:00Z \(in ~10h\)$/m, "one waiting gets no time to empty");
+  assert.match(text, /^3 Claude accounts together: 92% used, 68% expected by now · all empty in ~5h-2d, next refill in ~10h$/m);
 });
 
 test("the choice: soonest reset WITH room, never one that is over, used up or blocked by its 5 h window", () => {
@@ -125,8 +127,8 @@ test("the pace alert: raised once hours ahead, held while over its line, 'back o
   const op = first[0];
   assert.ok(op?.op === "raise");
   assert.deepEqual([op.alert.key, op.alert.sig, op.alert.severity], ["pace:claude:main", "over", "warning"]);
-  assert.equal(op.alert.title, "Claude main: over pace · ~6h to empty");
-  assert.equal(op.alert.summary, "80% used, 43% expected by now · ~6h to empty, est. Mon 20:00Z · resets in ~5d · 3.4%/h now · on hub");
+  assert.equal(op.alert.title, "Claude main: ~4-9h to empty");
+  assert.equal(op.alert.summary, "80% used · ~4-9h to empty, then second · resets in ~5d · 3.4%/h now · on hub");
   assert.ok(op.alert.title.length <= 80, "a notice title people read at a glance");
   assert.deepEqual(refresh(today(3.6)), [], "the same episode at another rate: not posted again");
   // Idle now (no recent use) but still over its line: the notice stands as it is.

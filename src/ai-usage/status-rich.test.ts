@@ -18,7 +18,7 @@ test("within BeagleTerm's bounds: what does not fit is counted in a last note", 
 
 test("short and long are the narrow and wide lines; a long one past 160 characters is left out", () => {
   const r = statusRich(fleet(), NOW, NORMAL);
-  assert.equal(r.short, "✻ alice 86% used · ~4h to empty");
+  assert.equal(r.short, "✻ alice 86% used · ~3-6h to empty");
   assert.equal(r.long, undefined, "six accounts in words do not fit 160 characters");
   const two = buildModel([probe("hub", [acct({ id: "claude:a", label: "a@example.com", windows: [week(10, "2026-12-26T11:00:00Z")] })])], NOW, "hub");
   assert.match(statusRich(two, NOW, NORMAL).long ?? "", /^✻ a ▰/);

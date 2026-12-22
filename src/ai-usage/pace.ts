@@ -15,11 +15,15 @@
 //
 // The projection is the recent rate (burn.ts) when the readings give one for that window, else the period's average
 // (used / time since the period began). Never a guess: with neither, nothing is projected.
+//
+// Claude's accounts are used one after another, so their projection is forecast.ts's: the one in use now gets the rate
+// of all Claude work and the time it runs empty, the ones waiting get none, and one budget line covers them together
+// (claudeTogether). The pace line of each account still decides which one a new session should use.
 
 import { type Burn } from "./burn.ts";
-import { leftOf, type AccountView, type UsageModel } from "./model.ts";
+import { type AccountUse, leftOf, type AccountView, type UsageModel } from "./model.ts";
 import type { Tool, UsageWindow } from "./probe.ts";
-import { BUDGET, paceFacts, rateWords, STATE_WORD, usedLine, whenLine } from "./words.ts";
+import { BUDGET, paceFacts, pickState, rateWords, STATE_WORD, togetherLine, usedLine, whenLine } from "./words.ts";
 
 const H = 3_600_000;
 export const WEEK_MS = 168 * H;
@@ -54,6 +58,9 @@ export interface WindowPace {
   readonly rateFrom?: "recent" | "period";
   /** When it runs dry at that rate (absent with no rate, or a rate of 0 or less). */
   readonly dryAt?: number;
+  /** The range that time is given with, where the projection has one. */
+  readonly dryFrom?: number;
+  readonly dryTo?: number;
   /** It runs dry before its deadline, at that rate. */
   readonly drysEarly: boolean;
 }
@@ -64,6 +71,10 @@ export interface AccountPace {
   readonly label: string;
   readonly hosts: readonly string[];
   readonly state: PaceState;
+  /** Claude, with enough readings: "now" for the account the work goes to, "idle" for one waiting its turn. */
+  readonly use?: "now" | "idle";
+  /** The account in use: the name of the one to go to after it. */
+  readonly next?: string;
   /** The paced window furthest ahead of its line (absent: state unknown). */
   readonly pace?: WindowPace;
   /** Every window with a reading, the short ones included: the pace is the week's, but any one of them stops the account. */
@@ -85,6 +96,25 @@ export interface PaceReport {
   readonly fallback?: string;
   /** No Claude account has room under its pace: routine work goes elsewhere (docs/pace.md). */
   readonly overPace: boolean;
+  /** The choice followed the user's own order (config claudeOrder), not the soonest reset. */
+  readonly byOrder?: boolean;
+  /** All Claude accounts as one budget, with how long they last; absent with too few readings. */
+  readonly claude?: ClaudeTogether;
+}
+
+/** The Claude accounts taken as one: they are used one after another, so the week's budget is theirs together. */
+export interface ClaudeTogether {
+  /** How many accounts it counts, and how many of those are signed in on some host now. */
+  readonly count: number;
+  readonly signedIn: number;
+  /** The mean of the accounts, each counted alike. */
+  readonly usedPct: number;
+  /** The mean of their pace lines: percent the budget allows used by now. */
+  readonly linePct: number;
+  readonly state: PaceState;
+  /** When all are empty at once within a week: `at` absent when only a faster rate gets there, `to` when a slower one
+   * does not. */
+  readonly out?: { readonly from: number; readonly at?: number; readonly to?: number; readonly refillAt: number };
 }
 
 function isWeekly(w: UsageWindow): boolean {
@@ -92,7 +122,7 @@ function isWeekly(w: UsageWindow): boolean {
 }
 
 /** The pace of one weekly window, or undefined without a percentage and a reset. */
-export function windowPace(w: UsageWindow, share: number, now: number, burn: Burn | undefined, burnWindow: string | undefined): WindowPace | undefined {
+export function windowPace(w: UsageWindow, share: number, now: number, burn: Burn | undefined, burnWindow: string | undefined, use?: AccountUse): WindowPace | undefined {
   if (w.usedPct === undefined || w.resetsAt === undefined) return undefined;
   const periodStart = w.resetsAt - WEEK_MS;
   const deadline = periodStart + share * WEEK_MS;
@@ -101,11 +131,15 @@ export function windowPace(w: UsageWindow, share: number, now: number, burn: Bur
   const usedPct = Math.max(0, Math.min(100, w.usedPct));
   const left = 100 - usedPct;
   const elapsedH = (now - periodStart) / H;
+  // An account waiting its turn has no rate of its own; the one in use has the rate of all the work.
+  const pooled = use !== undefined && w.name === "week";
   const rate: { ratePctPerHour: number; rateFrom: "recent" | "period" } | undefined =
-    burn !== undefined && burnWindow === w.name ? { ratePctPerHour: burn.pctPerHour, rateFrom: "recent" }
+    use?.now === false ? undefined
+      : pooled ? (use.pctPerHour === undefined ? undefined : { ratePctPerHour: use.pctPerHour, rateFrom: "recent" })
+      : burn !== undefined && burnWindow === w.name ? { ratePctPerHour: burn.pctPerHour, rateFrom: "recent" }
       : elapsedH >= 1 ? { ratePctPerHour: usedPct / elapsedH, rateFrom: "period" } : undefined;
   const ratePctPerHour = rate?.ratePctPerHour;
-  const dryAt = left <= 0 ? now : ratePctPerHour !== undefined && ratePctPerHour > 0 ? now + (left / ratePctPerHour) * H : undefined;
+  const dryAt = left <= 0 ? now : pooled ? use.emptyAt?.at : ratePctPerHour !== undefined && ratePctPerHour > 0 ? now + (left / ratePctPerHour) * H : undefined;
   return {
     window: w.name,
     usedPct,
@@ -117,6 +151,7 @@ export function windowPace(w: UsageWindow, share: number, now: number, burn: Bur
     targetPctPerHour: 100 / (span / H),
     ...rate,
     ...(dryAt === undefined ? {} : { dryAt }),
+    ...(pooled && left > 0 && use.emptyAt !== undefined ? { dryFrom: use.emptyAt.from, dryTo: use.emptyAt.to } : {}),
     drysEarly: dryAt !== undefined && dryAt < deadline && dryAt < w.resetsAt,
   };
 }
@@ -133,12 +168,17 @@ export function accountPace(a: AccountView, now: number): AccountPace | undefine
   if (share === undefined) return undefined;
   const windows = a.windows.flatMap((w) =>
     w.usedPct === undefined ? [] : [{ name: w.name, usedPct: w.usedPct, ...(w.resetsAt === undefined ? {} : { resetsAt: w.resetsAt }) }]);
-  const base = { id: a.id, tool: a.tool, label: a.label, hosts: a.hosts, windows };
+  const next = a.use?.next;
+  const base = {
+    id: a.id, tool: a.tool, label: a.label, hosts: a.hosts, windows,
+    ...(a.use === undefined ? {} : { use: a.use.now ? "now" as const : "idle" as const }),
+    ...(next === undefined ? {} : { next: next.label ?? "another account" }),
+  };
   const blocked = a.windows.some((w) => leftOf(w) === 0);
   if (a.error !== undefined) return { ...base, state: "unknown", roomPct: 0, blocked, why: a.error };
   let worst: WindowPace | undefined;
   for (const w of a.windows.filter(isWeekly)) {
-    const p = windowPace(w, share, now, a.burn, a.binding?.name);
+    const p = windowPace(w, share, now, a.burn, a.binding?.name, a.use);
     if (p !== undefined && (worst === undefined || p.deltaPct > worst.deltaPct)) worst = p;
   }
   if (worst === undefined) return { ...base, state: "unknown", roomPct: 0, blocked, why: "no weekly window with a reset" };
@@ -154,11 +194,35 @@ export function hasRoom(p: AccountPace): boolean {
   return p.pace !== undefined && !p.blocked && p.state !== "empty" && p.state !== "unknown" && p.roomPct > 0;
 }
 
+/** The Claude accounts as one budget, from the model's forecast. */
+export function claudeTogether(m: UsageModel, now: number): ClaudeTogether | undefined {
+  const f = m.claude;
+  if (f === undefined) return undefined;
+  const mean = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0) / xs.length;
+  const share = PACE_SHARE.claude ?? 1;
+  const usedPct = mean(f.accounts.map((a) => a.usedPct));
+  const linePct = mean(f.accounts.map((a) => Math.max(0, Math.min(100, (100 * (now - (a.resetsAt - WEEK_MS))) / (share * WEEK_MS)))));
+  const delta = usedPct - linePct;
+  const state: PaceState = usedPct >= 100 ? "empty" : delta > ON_PACE_BAND ? "over" : delta < -ON_PACE_BAND ? "under" : "on";
+  return {
+    count: f.accounts.length,
+    signedIn: f.accounts.filter((a) => a.signedIn).length,
+    usedPct,
+    linePct,
+    state,
+    ...(f.allOut === undefined ? {} : { out: f.allOut }),
+  };
+}
+
 /** The pace of every paced account, and the Claude account to use. `among` narrows the choice (the accounts a launcher on
  * one host can start), never the report. */
 export function paceReport(m: UsageModel, now: number, among?: ReadonlySet<string>): PaceReport {
   const accounts = m.accounts.flatMap((a) => accountPace(a, now) ?? []);
-  const claude = accounts.filter((p) => p.tool === "claude" && (among === undefined || among.has(p.id))).sort(byReset);
+  const ranks = new Map(m.claude?.accounts.map((a) => [a.id, a.rank]));
+  const rank = (p: AccountPace): number => ranks.get(p.id) ?? Number.MAX_SAFE_INTEGER;
+  const claudeAll = claudeTogether(m, now);
+  const claude = accounts.filter((p) => p.tool === "claude" && (among === undefined || among.has(p.id)))
+    .sort((a, b) => rank(a) - rank(b) || byReset(a, b));
   const pick = claude.find(hasRoom);
   const fallback = pick === undefined
     ? claude.find((p) => p.pace !== undefined && !p.blocked && p.state !== "empty")
@@ -169,6 +233,8 @@ export function paceReport(m: UsageModel, now: number, among?: ReadonlySet<strin
     ...(pick === undefined ? {} : { pick: pick.id }),
     ...(fallback === undefined ? {} : { fallback: fallback.id }),
     overPace: pick === undefined,
+    ...(pick !== undefined && ranks.get(pick.id) !== undefined ? { byOrder: true } : {}),
+    ...(claudeAll === undefined ? {} : { claude: claudeAll }),
   };
 }
 
@@ -193,7 +259,7 @@ export function paceLine(p: AccountPace, now: number): string {
 export function paceText(r: PaceReport, name: (id: string) => string): string {
   const pick = r.accounts.find((p) => p.id === r.pick);
   const head = pick !== undefined
-    ? `use ${name(pick.id)} · ${[paceFacts(pick)].map((f) => [f.state, usedLine(f, true), whenLine(f, r.at)].filter((x) => x !== undefined && x !== "").join(" · "))[0] ?? ""} · the soonest reset with room under its pace`
+    ? `use ${name(pick.id)} · ${[paceFacts(pick)].map((f) => [pickState(f), usedLine(f, true), whenLine(f, r.at)].filter((x) => x !== undefined && x !== "").join(" · "))[0] ?? ""} · ${r.byOrder === true ? "the first in your order" : "the soonest reset"} with room under its pace`
     : `over pace: no Claude account has room${r.fallback === undefined ? "" : `; if one must start, ${name(r.fallback)}`}`;
-  return [head, ...r.accounts.map((p) => `${p.tool} ${name(p.id)}: ${paceLine(p, r.at)}`), BUDGET].join("\n");
+  return [head, ...r.accounts.map((p) => `${p.tool} ${name(p.id)}: ${paceLine(p, r.at)}`), ...(r.claude === undefined ? [] : [togetherLine(r.claude, r.at)]), BUDGET].join("\n");
 }

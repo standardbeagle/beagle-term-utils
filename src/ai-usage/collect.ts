@@ -6,7 +6,10 @@ import { fileURLToPath } from "node:url";
 import { isRecord, parseJson } from "../lib/json.ts";
 import { type MachineRow, readMachines } from "../lib/machines.ts";
 import { run } from "../lib/proc.ts";
-import { buildModel, dropDuplicateHosts, hereHost, type HostProbe, type UsageModel, withBurn } from "./model.ts";
+import { readConfig } from "../lib/config.ts";
+import { latestFile, readLatest } from "../lib/latest.ts";
+import { buildModel, claudeNames, dropDuplicateHosts, hereHost, type HostProbe, parseLatest, type UsageModel, withBurn } from "./model.ts";
+import type { ForecastOptions } from "./forecast.ts";
 import { readSamples, recordSamples, samplesOf } from "./samples.ts";
 import type { ProbeResult } from "./probe.ts";
 
@@ -55,9 +58,14 @@ export async function collect(): Promise<UsageModel> {
   return withRecord(buildModel(dropDuplicateHosts(here, there), Date.now(), hereHost(here, there)));
 }
 
-/** Record the model's readings (samples.ts) and give it each account's burn from everything recorded. */
+/** The user's order (config), and the names the last view knew: the readings hold ids only. */
+function forecastOptions(): ForecastOptions {
+  return { order: readConfig().claudeOrder, known: claudeNames(readLatest(latestFile("ai-usage"), parseLatest)?.model) };
+}
+
+/** Record the model's readings (samples.ts) and give it what everything recorded says about the time ahead. */
 function withRecord(m: UsageModel): UsageModel {
-  return withBurn(m, recordSamples(samplesOf(m), m.at), m.at);
+  return withBurn(m, recordSamples(samplesOf(m), m.at), m.at, forecastOptions());
 }
 
 /** Probe one host again and rebuild the model with its new answer, the other hosts as last read. */
@@ -75,5 +83,5 @@ export async function recheck(host: string): Promise<UsageModel | Error> {
   }
   // Not recorded: the other hosts' answers are the last round's, and stamping them now would flatten their rates.
   const m = buildModel(dropDuplicateHosts(last.here, last.there), Date.now(), hereHost(last.here, last.there));
-  return withBurn(m, readSamples(), m.at);
+  return withBurn(m, readSamples(), m.at, forecastOptions());
 }
