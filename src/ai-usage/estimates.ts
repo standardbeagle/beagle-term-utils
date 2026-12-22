@@ -7,12 +7,12 @@
 // its own last 6 h). Later collections fill in what was read 1, 3 and 6 h after it. Bounded: 30 days and MAX_ROWS
 // (about 1.5 MB). It holds account ids and percentages, like the readings (samples.ts), and is written the same way.
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isRecord, parseJson } from "../lib/json.ts";
 import { burnOf, type Sample } from "./burn.ts";
 import { type ClaudeForecast, type Estimate, FORECAST_RULE, usedAhead } from "./forecast.ts";
-import { FULL_MS, KEEP_MS, samplesFile } from "./samples.ts";
+import { FULL_MS, KEEP_MS, readRecord, samplesFile } from "./samples.ts";
 
 const H = 3_600_000;
 const WEEK = 168 * H;
@@ -61,7 +61,7 @@ export function estimatesFile(env: NodeJS.ProcessEnv = process.env): string {
 export function aloneAhead(own: readonly Sample[], usedPct: number, resetsAt: number, now: number, ms: number): number {
   const sinceStart = Math.max(H, now - (resetsAt - WEEK));
   const rate = Math.max(0, burnOf(own.filter((s) => s.at <= now), now)?.pctPerHour ?? usedPct / (sinceStart / H));
-  return Math.min(100, resetsAt <= now + ms ? rate * ((now + ms - resetsAt) / H) : usedPct + (rate * ms) / H);
+  return Math.min(100, resetsAt < now + ms ? rate * ((now + ms - resetsAt) / H) : usedPct + (rate * ms) / H);
 }
 
 /** Each account's readings of its week, oldest first. */
@@ -111,27 +111,39 @@ export function rowOf(f: ClaudeForecast, samples: readonly Sample[], now: number
   };
 }
 
-/** What was read at `t`, or nearest to it within NEAR_READING_MS, after the estimate was made. */
-function readAt(own: readonly Sample[], made: number, t: number): Sample | undefined {
+/** What was read nearest to `t`, within NEAR_READING_MS and on the same side of the refill; null after an early refill.
+ * Undefined too while a nearer reading may still come. */
+function readAt(g: Guess, own: readonly Sample[], made: number, t: number, now: number): number | null | undefined {
+  const later = own.filter((s) => s.at > made);
+  if (now < t + NEAR_READING_MS && !later.some((s) => s.at >= t)) return undefined;
   let best: Sample | undefined;
-  for (const s of own) {
-    if (s.at <= made || Math.abs(s.at - t) > NEAR_READING_MS) continue;
+  for (const s of later) {
+    if (Math.abs(s.at - t) > NEAR_READING_MS || (s.at >= g.resetsAt) !== (t > g.resetsAt)) continue;
     if (best === undefined || Math.abs(s.at - t) < Math.abs(best.at - t)) best = s;
   }
-  return best;
+  if (best === undefined) return undefined;
+  const refilled = earlyRefill(g, later);
+  return refilled !== undefined && refilled <= best.at ? null : best.usedPct;
 }
 
-/** A refill before its time: less used than before, with the week not over. */
-function refilledEarly(from: { readonly used: number; readonly resetsAt: number }, s: Sample): boolean {
-  return s.usedPct < from.used - 1 && s.at < from.resetsAt;
+/** When the account was refilled before its time: less used than the reading before, with the week not over. */
+function earlyRefill(g: Guess, later: readonly Sample[]): number | undefined {
+  let before = g.used;
+  for (const s of later) {
+    if (s.at >= g.resetsAt) return undefined;
+    if (s.usedPct < before - 1) return s.at;
+    before = s.usedPct;
+  }
+  return undefined;
 }
 
 function emptiedAt(row: Row, own: readonly Sample[], now: number): number | null | undefined {
   const g = row.inUse === undefined ? undefined : row.accounts[row.inUse];
   if (g === undefined) return undefined;
-  for (const s of own) {
-    if (s.at <= row.at) continue;
-    if (s.at >= g.resetsAt || refilledEarly(g, s)) return null;
+  const later = own.filter((s) => s.at > row.at);
+  const refilled = earlyRefill(g, later) ?? g.resetsAt;
+  for (const s of later) {
+    if (s.at >= refilled) return null;
     if (s.usedPct >= 100) return s.at;
   }
   return now >= g.resetsAt ? null : undefined;
@@ -148,8 +160,7 @@ export function settle(row: Row, weeks: ReadonlyMap<string, readonly Sample[]>, 
         const known = g.real[h];
         const t = row.at + h * H;
         if (known !== undefined || t > now || now - t > FULL_MS) return known;
-        const s = readAt(weeks.get(id) ?? [], row.at, t);
-        return s === undefined ? undefined : refilledEarly(g, s) ? null : s.usedPct;
+        return readAt(g, weeks.get(id) ?? [], row.at, t, now);
       }),
     };
   }
@@ -164,26 +175,22 @@ function isRow(v: unknown): v is Row {
       && isRecord(g["now"]) && isRecord(g["before"]) && isRecord(g["real"]));
 }
 
+/** Every row kept. Throws when there is a record that cannot be read. */
 export function readRows(file: string = estimatesFile()): Row[] {
-  let text: string;
-  try {
-    text = readFileSync(file, "utf8");
-  } catch {
-    return [];
-  }
-  return text.split("\n").map((l) => (l.trim() === "" ? undefined : parseJson(l))).filter(isRow);
+  return readRecord(file).split("\n").map((l) => (l.trim() === "" ? undefined : parseJson(l))).filter(isRow);
 }
 
-/** Add the forecast made at `now` (none: only fill in what happened) and write the record back. Never throws: a full or
- * read-only disk only costs the record. */
+/** Add the forecast made at `now` (none: only fill in what happened) and write the record back. Never throws: a disk
+ * that is full or cannot be read only costs this row. */
 export function recordEstimates(f: ClaudeForecast | undefined, samples: readonly Sample[], now: number, file: string = estimatesFile()): void {
-  const rows = readRows(file).filter((r) => now - r.at <= KEEP_MS && r.at <= now);
-  const last = rows.at(-1);
-  if (last !== undefined && now - last.at < EVERY_MS) return;
-  if (f === undefined && last === undefined) return;
-  const weeks = weeksOf(samples);
-  const all = [...rows.map((r) => settle(r, weeks, now)), ...(f === undefined ? [] : [rowOf(f, samples, now)])].slice(-MAX_ROWS);
   try {
+    const found = readRows(file);
+    const rows = found.filter((r) => now - r.at <= KEEP_MS && r.at <= now);
+    const last = rows.at(-1);
+    if (last !== undefined && now - last.at < EVERY_MS) return;
+    if (f === undefined && found.length === 0) return;
+    const weeks = weeksOf(samples);
+    const all = [...rows.map((r) => settle(r, weeks, now)), ...(f === undefined ? [] : [rowOf(f, samples, now)])].slice(-MAX_ROWS);
     mkdirSync(dirname(file), { recursive: true });
     const tmp = `${file}.${String(process.pid)}.tmp`;
     writeFileSync(tmp, all.map((r) => JSON.stringify(r)).join("\n") + "\n", { mode: 0o600 });

@@ -42,7 +42,13 @@ export function scoreMain(argv: readonly string[]): number {
     process.stdout.write(`${SCORE_USAGE}\n`);
     return 0;
   }
-  const s = scoreOf(readRows());
+  let s: Score;
+  try {
+    s = scoreOf(readRows());
+  } catch (e) {
+    process.stderr.write(`ai-usage score: cannot read the record: ${e instanceof Error ? e.message : String(e)}\n`);
+    return 1;
+  }
   process.stdout.write(`${v.json ? JSON.stringify(s) : scoreText(s)}\n`);
   return 0;
 }

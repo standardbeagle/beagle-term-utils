@@ -202,6 +202,14 @@ test("replayed over real use, it is closer than one line per account, 1, 3 and 6
   }
 });
 
+test("a switch is timed by the new account's first rise, also in the reading where the old one rose last", () => {
+  const w = (h: number, id: string, usedPct: number): Sample => ({ at: NOW + h * H, id, window: "week", usedPct, resetsAt: NOW + 90 * H });
+  const s = [w(-4, "claude:a", 80), w(-4, "claude:b", 0), w(-3, "claude:a", 90), w(-3, "claude:b", 0), w(-2, "claude:a", 91), w(-2, "claude:b", 5)];
+  assert.equal(must(forecastClaude(s, [], NOW)).switchedAt, NOW - 2 * H);
+  assert.equal(must(forecastClaude([...s, w(-1, "claude:b", 9)], [], NOW)).switchedAt, NOW - 2 * H);
+  assert.equal(must(forecastClaude(s.slice(0, 4), [], NOW)).switchedAt, undefined);
+});
+
 test("replayed, both switches are seen within three readings", () => {
   const all = recording();
   for (const [from, to] of [["claude:a", "claude:b"], ["claude:b", "claude:c"]] as const) {

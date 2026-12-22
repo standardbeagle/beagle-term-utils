@@ -141,10 +141,10 @@ function lastRisen(rises: readonly Rise[], now: number, used: (id: string) => nu
   return best?.id;
 }
 
-/** When the work moved to `inUse`: its first rise after the last one of any other account. */
+/** When the work moved to `inUse`: its first rise after the last one of any other account, or in the same reading. */
 function switchTime(rises: readonly Rise[], inUse: string | undefined): number | undefined {
   const others = Math.max(...rises.filter((r) => r.id !== inUse).map((r) => r.at));
-  const first = Math.min(...rises.filter((r) => r.id === inUse && r.at > others).map((r) => r.at));
+  const first = Math.min(...rises.filter((r) => r.id === inUse && r.at >= others).map((r) => r.at));
   return Number.isFinite(others) && Number.isFinite(first) ? first : undefined;
 }
 

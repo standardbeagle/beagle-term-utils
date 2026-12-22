@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -51,6 +51,23 @@ test("a gap in the readings, or an early refill, is not scored as an error", () 
   const r = row();
   assert.deepEqual(settled(r, [...steady, week(NOW + 2 * H, 65)], NOW + 7 * H).accounts[A]?.real, {});
   assert.deepEqual(settled(r, [...steady, week(NOW + H, 0)], NOW + 2 * H).accounts[A]?.real, { 1: null });
+  // Refilled and used again before the time it is checked at.
+  assert.deepEqual(settled(r, [...steady, week(NOW + H, 0), week(NOW + 3 * H, 65)], NOW + 3 * H).accounts[A]?.real, { 1: null, 3: null });
+});
+
+test("a nearer reading that may still come is waited for", () => {
+  const early = [...steady, week(NOW + 46 * MIN, 55)];
+  assert.deepEqual(settled(row(), early, NOW + H).accounts[A]?.real, {});
+  assert.deepEqual(settled(row(), [...early, week(NOW + 61 * MIN, 65)], NOW + 61 * MIN).accounts[A]?.real, { 1: 65 });
+  assert.deepEqual(settled(row(), early, NOW + 75 * MIN).accounts[A]?.real, { 1: 55 });
+});
+
+test("around the refill, only a reading on the same side of it counts", () => {
+  const soon = steady.map((s) => ({ ...s, resetsAt: NOW + H }));
+  const r = rowOf(must(forecastClaude(soon, [], NOW)), soon, NOW);
+  assert.deepEqual([r.accounts[A]?.now[1], r.accounts[A]?.before[1]], [60, 60]);
+  assert.deepEqual(settled(r, [...soon, week(NOW + H, 0, NOW + 169 * H)], NOW + 2 * H).accounts[A]?.real, {});
+  assert.deepEqual(settled(r, [...soon, week(NOW + 3 * H, 9, NOW + 169 * H)], NOW + 3 * H).accounts[A]?.real, { 3: 9 });
 });
 
 test("when the account in use ran empty is recorded, or that it refilled first", () => {
@@ -79,6 +96,19 @@ test("one row every 15 minutes, 30 days and MAX_ROWS at most, and a torn line co
     appendFileSync(file, `${one}\n`.repeat(MAX_ROWS + 5));
     recordEstimates(f, steady, NOW + 2 * EVERY_MS + KEEP_MS, file);
     assert.equal(readRows(file).length, MAX_ROWS);
+  });
+});
+
+test("an old record goes even with no forecast, and one that cannot be read is not written over", () => {
+  withFile((file) => {
+    recordEstimates(must(forecastClaude(steady, [], NOW)), steady, NOW, file);
+    recordEstimates(undefined, [], NOW + KEEP_MS + H, file);
+    assert.deepEqual(readRows(file), []);
+  });
+  withFile((file) => {
+    mkdirSync(file, { recursive: true });
+    recordEstimates(must(forecastClaude(steady, [], NOW)), steady, NOW, file);
+    assert.throws(() => readRows(file));
   });
 });
 
