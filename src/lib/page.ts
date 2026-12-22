@@ -12,8 +12,8 @@
 // Filters and collapsing are the page's, with no round trip (markup from filter.ts):
 //   [data-filter=<name>]          a <select> (value) or a <button data-value=v> (toggles v) that sets filter <name>
 //   [data-f-<name>="a b"]         an element's values for filter <name>, on a row or any ancestor of it
-//   [data-row]                    a row the filters show or hide; [data-key] a section, hidden when none of its rows
-//                                 show, collapsed and expanded by clicking its [data-collapse] heading
+//   [data-row]                    a row the filters show or hide ("again": one counted already, drawn a second way);
+//                                 [data-key] a section, hidden when none of its rows show, collapsed and expanded by clicking its [data-collapse] heading
 //   [data-filter-clear]           clears every filter; [data-shown] says how many rows show of how many
 //
 // Buttons that act (markup from actions.ts) send window.beagle.action(id, args) to the watching command:
@@ -79,9 +79,10 @@ const SCRIPT = String.raw`
     const active = Object.entries(filters).filter(([, v]) => v !== "");
     let shown = 0, all = 0;
     for (const row of body.querySelectorAll("[data-row]")) {
-      all++;
       const ok = active.every(([name, v]) => valuesOf(row, name).includes(v));
       row.hidden = !ok;
+      if (row.dataset.row === "again") continue;
+      all++;
       if (ok) shown++;
     }
     for (const h of body.querySelectorAll("[data-collapse]")) {
