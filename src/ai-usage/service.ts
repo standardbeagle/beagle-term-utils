@@ -123,6 +123,14 @@ async function addonsAvailable(): Promise<boolean> {
   return r.code === 0;
 }
 
+/** The watcher's `bctl op start` arguments. Where this bctl knows them (its help says so), the watcher is a service
+ * (`--service`: it never ends, so tman books it as one rather than as a queued run) that is not re-run after a server
+ * replace cuts it off (`--once`: the keeper starts it again on the new server, and a re-run would be a second copy). */
+export function startArgs(bctlHelp: string, bin: string): string[] {
+  const flags = ["--service", "--once"].filter((f) => bctlHelp.includes(`[${f}]`));
+  return ["op", "start", "--name", ADDON, ...flags, "--tag", ADDON, "--", bin, "--status"];
+}
+
 async function ensure(out: (s: string) => void): Promise<number> {
   const file = stateFile();
   const ops = await bctlJson(["op", "list"]);
@@ -138,7 +146,8 @@ async function ensure(out: (s: string) => void): Promise<number> {
     out(`ai-usage service: kept the running watcher (${d.op.operationId})`);
     return 0;
   }
-  const r = await run(BEAGLECTL, ["op", "start", "--name", ADDON, "--tag", ADDON, "--", selfCommand(), "--status"], { timeoutMs: 30_000 });
+  const help = await run(BEAGLECTL, ["--help"], { timeoutMs: 20_000 });
+  const r = await run(BEAGLECTL, startArgs(`${help.stdout}${help.stderr}`, selfCommand()), { timeoutMs: 30_000 });
   const started = r.code === 0 ? parseJson(r.stdout) : undefined;
   const id = isRecord(started) ? str(started, "operationId") : undefined;
   if (id === undefined) {

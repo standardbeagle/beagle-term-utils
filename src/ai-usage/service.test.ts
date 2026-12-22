@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { decide, serverView, timerUnits } from "./service.ts";
+import { decide, serverView, startArgs, timerUnits } from "./service.ts";
 
 const view = (running: string[], owner?: string, daemon = "d1") => ({ daemonInstanceId: daemon, running: new Set(running), itemOwnerOp: owner });
 
@@ -45,4 +45,12 @@ test("the timer carries the instance name only, never a token, and runs ensure e
   assert.doesNotMatch(u.service, /TOKEN|SOCKET/);
   assert.match(u.timer, /^OnUnitActiveSec=1min$/m);
   assert.doesNotMatch(timerUnits("/x", undefined).service, /Environment=/);
+});
+
+test("the watcher is started as a service that is not re-run, where this bctl knows those flags", () => {
+  const now = "bctl op start [--host <uri>] [--once] [--service] [--tag <t>]... -- <cmd> [args]";
+  assert.deepEqual(startArgs(now, "/home/me/.local/bin/ai-usage"),
+    ["op", "start", "--name", "ai-usage-status", "--service", "--once", "--tag", "ai-usage-status", "--", "/home/me/.local/bin/ai-usage", "--status"]);
+  assert.deepEqual(startArgs("bctl op start [--host <uri>] [--tag <t>]... -- <cmd>", "ai-usage"),
+    ["op", "start", "--name", "ai-usage-status", "--tag", "ai-usage-status", "--", "ai-usage", "--status"], "an older bctl: as before");
 });
