@@ -1,6 +1,7 @@
 // Every AI account the fleet is signed in to, once each, with how much of each usage window is left.
 
 import { type Burn, burnOf, type Sample } from "./burn.ts";
+import { BLOCKING_WINDOW, type ClaudeForecast, type Estimate, forecastClaude, type ForecastOptions, orderRank } from "./forecast.ts";
 import type { Account, ProbeResult, Tool, UsageWindow } from "./probe.ts";
 
 export interface HostProbe {
@@ -19,6 +20,24 @@ export interface AccountView extends Account {
   readonly binding?: UsageWindow;
   /** How fast that window is being used, from the readings over time (burn.ts); absent with too few readings. */
   readonly burn?: Burn;
+  /** A Claude account's part in the forecast for all of them (forecast.ts); absent with too few readings. */
+  readonly use?: AccountUse;
+  /** A Claude account's place in the user's order (config claudeOrder), when it names it. */
+  readonly rank?: number;
+}
+
+/** What the Claude forecast says about one account. */
+export interface AccountUse {
+  /** The work goes to this account now; the others wait for their turn, so nothing is projected for them. */
+  readonly now: boolean;
+  /** In use: all Claude work together, percent of this account an hour. */
+  readonly pctPerHour?: number;
+  /** In use: when it runs empty, if that is before it refills. */
+  readonly emptyAt?: Estimate;
+  /** In use: the account to go to after it, by id and name. */
+  readonly next?: { readonly id: string; readonly label?: string };
+  /** What will be left when it refills, by the forecast for all accounts. */
+  readonly unusedPct?: number;
 }
 
 export interface UsageModel {
@@ -30,6 +49,8 @@ export interface UsageModel {
   readonly hosts: readonly { readonly host: string; readonly error?: string }[];
   /** The host this view runs on, as its row is named in `hosts`: its own sign-ins are the ones its terminals use. */
   readonly here?: string;
+  /** How long the Claude accounts last together (forecast.ts); absent with too few readings. */
+  readonly claude?: ClaudeForecast;
 }
 
 export const TOOL_ORDER: readonly Tool[] = ["claude", "codex", "agy", "opencode"];
@@ -142,19 +163,63 @@ export function parseLatest(v: unknown): UsageModel | undefined {
   const accountsOk = (m.accounts as unknown[]).every((a) =>
     typeof a === "object" && a !== null && typeof (a as { tool?: unknown }).tool === "string" && Array.isArray((a as { windows?: unknown }).windows)
     && Array.isArray((a as { hosts?: unknown }).hosts));
-  return accountsOk ? (v as UsageModel) : undefined;
+  const c = m.claude;
+  const claudeOk = c === undefined || (typeof c === "object" && c !== null && isList((c as { accounts?: unknown }).accounts));
+  return accountsOk && claudeOk ? (v as UsageModel) : undefined;
 }
 
-/** The model with each account's burn on its binding window, from the recorded readings. */
-export function withBurn(m: UsageModel, samples: readonly Sample[], now: number): UsageModel {
+/** The names of the Claude accounts a model knows, the ones signed in nowhere included: an account signed out of keeps
+ * its name in the next view. */
+export function claudeNames(m: UsageModel | undefined): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const a of m?.claude?.accounts ?? []) if (a.label !== undefined) out.set(a.id, a.label);
+  for (const a of m?.accounts ?? []) if (a.tool === "claude") out.set(a.id, a.label);
+  return out;
+}
+
+function useOf(a: AccountView, f: ClaudeForecast): AccountUse | undefined {
+  if (!f.accounts.some((x) => x.id === a.id)) return undefined;
+  const unusedPct = f.unusedPct[a.id];
+  const unused = unusedPct === undefined ? {} : { unusedPct };
+  if (a.id !== f.inUse) return { now: false, ...unused };
+  const next = f.accounts.find((x) => x.id === f.next);
   return {
-    ...m,
+    now: true,
+    pctPerHour: f.nearPctPerHour,
+    ...(f.emptyAt === undefined ? {} : { emptyAt: f.emptyAt }),
+    ...(next === undefined ? {} : { next: { id: next.id, ...(next.label === undefined ? {} : { label: next.label }) } }),
+    ...unused,
+  };
+}
+
+/** Until when a full 5 h limit stops the account. */
+function blockOf(a: AccountView): { blockedUntil?: number } {
+  const w = a.windows.find((x) => x.name === BLOCKING_WINDOW);
+  return w?.resetsAt === undefined || leftOf(w) !== 0 ? {} : { blockedUntil: w.resetsAt };
+}
+
+/** The model with what the recorded readings say about the time ahead: for the Claude accounts one forecast together
+ * (forecast.ts), for every other account the burn on its binding window (burn.ts). */
+export function withBurn(m: UsageModel, samples: readonly Sample[], now: number, opts: ForecastOptions = {}): UsageModel {
+  const current = m.accounts.filter((a) => a.tool === "claude").map((a) => {
+    const w = a.error === undefined ? a.windows.find((x) => x.name === "week") : undefined;
+    return { id: a.id, label: a.label, ...(w?.usedPct === undefined ? {} : { usedPct: w.usedPct }), ...(w?.resetsAt === undefined ? {} : { resetsAt: w.resetsAt }), ...blockOf(a) };
+  });
+  const claude = current.length === 0 ? undefined : forecastClaude(samples, current, now, { ...opts, partial: m.hostErrors.length > 0 });
+  const { claude: _was, ...model } = m;
+  return {
+    ...model,
+    ...(claude === undefined ? {} : { claude }),
     accounts: m.accounts.map((a) => {
-      const { burn: _old, ...rest } = a;
+      const { burn: _burn, use: _use, rank: _rank, ...read } = a;
+      const rank = a.tool === "claude" ? orderRank(opts.order ?? [], a.label) : undefined;
+      const rest = { ...read, ...(rank === undefined ? {} : { rank }) };
       if (a.binding === undefined || a.error !== undefined) return rest;
+      const use = a.tool === "claude" && claude !== undefined ? useOf(a, claude) : undefined;
       const window = a.binding.name;
-      const burn = burnOf(samples.filter((x) => x.id === a.id && x.window === window), now);
-      return burn === undefined ? rest : { ...rest, burn };
+      // The week's own burn would contradict the forecast it is part of.
+      const burn = use !== undefined && window === "week" ? undefined : burnOf(samples.filter((x) => x.id === a.id && x.window === window), now);
+      return { ...rest, ...(burn === undefined ? {} : { burn }), ...(use === undefined ? {} : { use }) };
     }),
   };
 }

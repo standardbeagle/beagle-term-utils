@@ -3,7 +3,8 @@
 // It answers one question, in this order: which account do I use now, and what is about to run out or go to waste.
 //
 //   Use now        the Claude account `ai-usage pace` picks, with why, and a Switch button where claude-switch exists
-//                  (dev-setup's: it signs the machines in to the account, interactively, in a terminal of its own)
+//                  (dev-setup's: it signs the machines in to the account, interactively, in a terminal of its own);
+//                  and how long all Claude accounts last together (forecast.ts)
 //   Heads up       one line each: running out before it refills, empty, allowance that will go unused at its refill,
 //                  a one-time reset still unused, and until when it can be used (account-notes.json)
 //   Used           the chart: every account's windows as bars on one 0-100% scale, with the pace tick. Names, bars and
@@ -25,11 +26,11 @@ import { choose, filterBar, token } from "../lib/filter.ts";
 import { html, type Html, inTime } from "../lib/html.ts";
 import { type AccountView, leftOf, TOOL_ORDER, type UsageModel } from "./model.ts";
 import { HOLIDAY_RESET_DEADLINE, HOLIDAY_RESET_ENDS, NO_NOTES, type AccountNotes } from "./notes.ts";
-import { paceReport, utcClock } from "./pace.ts";
+import { claudeTogether, paceReport, type PaceReport, utcClock } from "./pace.ts";
 import type { Tool, UsageWindow } from "./probe.ts";
 import { hostsText } from "./render.ts";
 import { readingTone } from "./status-line.ts";
-import { readingOf, type Reading, shortName, STATE_WORD } from "./words.ts";
+import { emptyRough, readingOf, type Reading, shortName, STATE_WORD, togetherLasts, togetherUsed, USE_WORD } from "./words.ts";
 
 /** Anthropic's usage meter: warning from 75% used, critical from 90%, for a window that has no pace line. */
 const WARN_USED = 75;
@@ -68,7 +69,7 @@ function stateBadge(r: Reading, now: number): Html {
   if (r.error !== undefined) return html`<span class="state bad"><i></i>not read</span>`;
   if (r.state === undefined) return html``;
   const level = stateLevel(r, now);
-  const fine = r.state === STATE_WORD.on || r.state === STATE_WORD.under;
+  const fine = r.state === STATE_WORD.on || r.state === STATE_WORD.under || r.state === USE_WORD.now;
   const wasting = fine && (unusedAtRefill(r, now)?.pct ?? 0) >= WASTE_PCT;
   return html`<span class="state ${level}${wasting ? " wasting" : fine ? " fine" : ""}"><i></i>${r.state}</span>`;
 }
@@ -100,6 +101,9 @@ function when(at: number, now: number): Html {
  * one: a rate measured (words.ts), or a window nobody has touched (nothing used: the rate is zero). Without either
  * the panel says nothing rather than guess from what is left. */
 export function unusedAtRefill(r: Reading, now: number): { pct: number; at: number } | undefined {
+  // A Claude account's comes from the forecast for all of them: one waiting has no rate, but its turn may come.
+  const use = r.account.use;
+  if (use !== undefined && r.window === "week") return use.unusedPct === undefined || r.resetsAt === undefined ? undefined : { pct: use.unusedPct, at: r.resetsAt };
   if (r.usedPct === undefined || r.resetsAt === undefined || r.emptyAt !== undefined || r.usedPct >= 100 || r.resetsAt <= now) return undefined;
   const rate = r.ratePctPerHour ?? (r.usedPct < 0.5 ? 0 : undefined);
   if (rate === undefined) return undefined;
@@ -168,12 +172,20 @@ function chartGroup(a: AccountView, now: number): Html {
   return html`<div class="grp" data-row="again" ${filterValues(a)}>${nameOf(a)}${lead}${others}</div>`;
 }
 
+/** The Claude accounts together, whose budget is one: the row that has their pace tick. */
+function togetherGroup(m: UsageModel, now: number): Html {
+  const t = claudeTogether(m, now);
+  if (t === undefined || t.count < 2) return html``;
+  const level: Level = t.state === "empty" ? "bad" : t.state === "over" ? "warn" : "calm";
+  return html`<div class="grp all" data-row="again" data-f-tool="claude" data-f-host="${[...new Set(m.accounts.filter((a) => a.tool === "claude").flatMap((a) => a.hosts.map(hostOf)))].join(" ")}"><span class="nm">all Claude</span><span class="wn">week</span>${meter(t.usedPct, level, t.linePct)}<b class="wv">${String(Math.round(t.usedPct))}%</b></div>`;
+}
+
 /** Every window of every account as a bar on one scale. */
-function chart(accounts: readonly AccountView[], now: number): Html {
+function chart(accounts: readonly AccountView[], m: UsageModel, now: number): Html {
   const drawn = accounts.filter((a) => a.windows.some((w) => leftOf(w) !== undefined));
   if (drawn.length === 0) return html``;
   return html`<section class="chart" data-key="chart"><h2>Used <span class="muted key"><span><i class="k-bar"></i>used</span><span title="what the budget allows by now: Claude spreads a week over 5 days, Codex over 7"><i class="k-tick"></i>pace by now</span></span></h2>
-<div class="plot"><div class="axis" aria-hidden="true"><span>0</span><span>50</span><span>100%</span></div>${drawn.map((a) => chartGroup(a, now))}</div></section>`;
+<div class="plot"><div class="axis" aria-hidden="true"><span>0</span><span>50</span><span>100%</span></div>${togetherGroup(m, now)}${drawn.map((a) => chartGroup(a, now))}</div></section>`;
 }
 
 /** A table cell; its heading goes with it (data-h) for the narrow layout, where the head row is gone. */
@@ -195,14 +207,22 @@ function detailRow(a: AccountView, now: number, m: UsageModel, opts: PanelOption
     : html`${r.resetsAt === undefined ? "" : when(r.resetsAt, now)}${also.map((w) => html`<div class="muted">${windowName(w.name)}: ${inTime(w.resetsAt ?? now, now, "")}</div>`)}`;
   const sw = picked ? html`` : switchButton(a, opts, m.here);
   return html`<tr id="acct-${token(a.id)}" data-row ${filterValues(a)}>
-<th scope="row">${nameOf(a)}${a.plan === undefined ? "" : html` <span class="plan">${a.plan}</span>`}${picked ? html` <span class="tag pick">use now</span>` : ""}${inUseHere(a, m.here) ? html` <span class="tag">in use here</span>` : ""}${extra === undefined ? "" : html`<div class="muted">${extra.name} ${extra.remaining}</div>`}</th>
+<th scope="row">${nameOf(a)}${a.plan === undefined ? "" : html` <span class="plan">${a.plan}</span>`}${picked ? html` <span class="tag pick">use now</span>` : ""}${inUseHere(a, m.here) ? html` <span class="tag">signed in here</span>` : ""}${extra === undefined ? "" : html`<div class="muted">${extra.name} ${extra.remaining}</div>`}</th>
 ${cell("State", state)}
-${cell("Runs out", r.emptyAt === undefined ? undefined : html`<span class="${stateLevel(r, now)}">~${localTime(roughly(r.emptyAt))}</span> <span class="muted">· ${inTime(roughly(r.emptyAt), now, "")}</span>`)}
+${cell("Runs out", r.emptyAt === undefined ? undefined : r.emptyFrom !== undefined ? html`<span class="${stateLevel(r, now)}">in ${emptyRough(r, now)}</span>${r.next === undefined ? "" : html` <span class="muted">· then ${r.next}</span>`}` : html`<span class="${stateLevel(r, now)}">~${localTime(roughly(r.emptyAt))}</span> <span class="muted">· ${inTime(roughly(r.emptyAt), now, "")}</span>`)}
 ${cell("Refills", refills)}
 ${cell("Goes unused", waste === undefined ? undefined : html`<span class="${waste.pct >= WASTE_PCT ? "info" : ""}">~${String(waste.pct)}%</span>`)}
 ${cell("Signed in", html`<details class="where"><summary>${String(machines)} host${machines === 1 ? "" : "s"}</summary><div>${hostsText(a.hosts)}</div></details>`)}
 ${sw.value === "" ? html`<td class="none"></td>` : html`<td class="act">${sw}</td>`}
 </tr>`;
+}
+
+/** How long the Claude accounts last together, with what they have used. */
+function togetherWords(p: PaceReport, now: number): Html {
+  const t = p.claude;
+  if (t === undefined) return html``;
+  const away = t.count - t.signedIn;
+  return html`<div class="use-w"><b>${togetherUsed(t)}</b>${away === 0 ? "" : ` (${String(away)} signed in nowhere now)`}: ${togetherLasts(t, now)} <span class="muted">est.</span></div>`;
 }
 
 /** The Claude account to use now, and why, against the one this host is on. */
@@ -211,28 +231,34 @@ function useNow(m: UsageModel, now: number, opts: PanelOptions): Html {
   const p = paceReport(m, now);
   const id = p.pick ?? p.fallback;
   const a = m.accounts.find((x) => x.id === id);
-  if (a === undefined) return html`<section class="use bad"><div class="use-h"><span class="eyebrow">Use now · Claude</span><b>No Claude account has room</b></div></section>`;
+  if (a === undefined) return html`<section class="use bad"><div class="use-h"><span class="eyebrow">Use now · Claude</span><b>No Claude account has room</b></div>
+${togetherWords(p, now)}</section>`;
   const r = readingOf(a, now);
   const cur = m.accounts.find((x) => x.tool === "claude" && x.error === undefined && inUseHere(x, m.here));
   const why = p.pick === undefined
     ? "every Claude account is over its pace; this one is the least over"
+    : p.byOrder === true ? "the first in your order with room under its pace"
     : "of the Claude accounts under their pace, it refills first";
   const lost = unusedAtRefill(r, now);
-  // After it: the next by the same rule, room under its pace and the soonest refill.
+  // After it: the next by the same rule, room under its pace, then your order, then the soonest refill.
+  const place = (x: AccountView): number => x.rank ?? Number.MAX_SAFE_INTEGER;
   const nextAcct = p.accounts
     .filter((x) => x.tool === "claude" && x.id !== a.id && x.roomPct > 0 && !x.blocked)
     .flatMap((x) => m.accounts.filter((y) => y.id === x.id))
-    .sort((x, y) => (readingOf(x, now).resetsAt ?? Infinity) - (readingOf(y, now).resetsAt ?? Infinity))[0];
+    .sort((x, y) => place(x) - place(y) || (readingOf(x, now).resetsAt ?? Infinity) - (readingOf(y, now).resetsAt ?? Infinity))[0];
   const onCur = cur === undefined || cur.id === a.id ? html`` : (() => {
     const c = readingOf(cur, now);
-    const tail = c.emptyAt !== undefined ? html`; it runs out ~${when(roughly(c.emptyAt), now)} <span class="muted">est.</span>` : c.state === undefined ? html`` : html`, ${c.state}`;
+    const tail = c.emptyFrom !== undefined ? html`; it runs out in ${emptyRough(c, now)} <span class="muted">est.</span>`
+      : c.emptyAt !== undefined ? html`; it runs out ~${when(roughly(c.emptyAt), now)} <span class="muted">est.</span>` : c.state === undefined ? html`` : html`, ${c.state}`;
     return html`<div class="use-w">This host${m.here === undefined ? "" : ` (${m.here})`} is on <b>${shortName(cur.label)}</b>${c.usedPct === undefined ? "" : `, ${String(Math.round(c.usedPct))}% used`}${tail}</div>`;
   })();
+  const together = togetherWords(p, now);
   return html`<section class="use${p.pick === undefined ? " warn" : ""}">
-<div class="use-h"><span class="eyebrow">Use now · Claude</span><b class="use-n" title="${a.label}">${shortName(a.label)}</b>${stateBadge(r, now)}${inUseHere(a, m.here) ? html`<span class="tag">in use here</span>` : ""}</div>
+<div class="use-h"><span class="eyebrow">Use now · Claude</span><b class="use-n" title="${a.label}">${shortName(a.label)}</b>${stateBadge(r, now)}${inUseHere(a, m.here) ? html`<span class="tag">signed in here</span>` : ""}</div>
 <div class="use-w">${r.usedPct === undefined ? "" : html`<b>${String(Math.round(r.usedPct))}% used</b>`}${r.resetsAt === undefined ? "" : html` · refills ${when(r.resetsAt, now)}`}${lost === undefined ? "" : html` · <b class="info">~${String(lost.pct)}% goes unused</b> <span class="muted">est.</span>, at the refill`}</div>
 <div class="use-w">Why: ${why}.${nextAcct === undefined ? "" : html` After it: <b>${shortName(nextAcct.label)}</b>.`}</div>
 ${onCur}
+${together}
 ${switchButton(a, opts, m.here, true)}
 </section>`;
 }
@@ -264,6 +290,10 @@ function headsUp(m: UsageModel, now: number, opts: PanelOptions): Html {
     const name = html`<a href="#acct-${token(a.id)}">${a.tool === "claude" ? "" : `${PROVIDER[a.tool]} `}${shortName(a.label)}</a>`;
     if (r.emptyAt !== undefined) {
       const level = stateLevel(r, now);
+      if (r.emptyFrom !== undefined) {
+        items.push({ level: level === "calm" ? "warn" : level, at: r.emptyAt, line: html`${name} runs out in ${emptyRough(r, now)} <span class="muted">est.</span>${r.next === undefined ? "" : html`, then <b>${r.next}</b>`}` });
+        continue;
+      }
       items.push({ level: level === "calm" ? "warn" : level, at: r.emptyAt, line: html`${name} runs out ~${when(roughly(r.emptyAt), now)} <span class="muted">est.</span>${r.resetsAt === undefined ? "" : html`, before its refill ${localTime(r.resetsAt)}`}` });
     } else if (r.state === STATE_WORD.empty) {
       items.push({ level: "bad", at: r.resetsAt ?? Infinity, line: html`${name} is empty${r.resetsAt === undefined ? "" : html` until ${when(r.resetsAt, now)}`}` });
@@ -335,7 +365,7 @@ export function renderPanel(m: UsageModel, now: number, opts: PanelOptions = {})
   return html`<div class="aiu">
 ${useNow(m, now, o)}
 ${headsUp(m, now, o)}
-${chart(metered, now)}
+${chart(metered, m, now)}
 ${readable.length === 0 ? "" : html`<section class="details" data-key="details"><h2>Details <span class="muted">runs out and goes unused: estimates, at the current rate</span></h2>
 ${metered.length === 0 ? "" : html`<table><thead><tr><th scope="col">Account</th><th scope="col">State</th><th scope="col">Runs out</th><th scope="col">Refills</th><th scope="col">Goes unused</th><th scope="col">Signed in</th><td></td></tr></thead><tbody>${metered.map((a) => detailRow(a, now, m, o, a.id === pick))}</tbody></table>`}${balances(rest.filter((a) => isBalanceOnly(a, now)))}</section>`}
 ${hostsAndProviders(m, o)}

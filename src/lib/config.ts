@@ -5,6 +5,8 @@
 //     "machines": "~/fleet/machines.txt"     the machines list (lib/machines.ts); default: machines.txt beside this file
 //     "partTime": ["box4"]                      hosts that sleep by design part of the time: not answering is "asleep",
 //                                          never an error
+//     "claudeOrder": ["bob", "alice"]           the order the Claude accounts are used in, by name or the start of one;
+//                                          without it, or for an account not named, the soonest refill goes first
 //   }
 //
 // A missing file is no settings, never an error: every view works on this host alone.
@@ -19,6 +21,8 @@ export interface Config {
   readonly machines: string;
   /** Hosts that are off by design part of the time (a build distro that runs only in one mode). */
   readonly partTime: readonly string[];
+  /** The order the user works through the Claude accounts: names, or the start of one. Empty: the soonest refill first. */
+  readonly claudeOrder: readonly string[];
 }
 
 export function configFile(env: NodeJS.ProcessEnv = process.env): string {
@@ -39,8 +43,9 @@ export function parseConfig(text: string | undefined, file: string): Config {
   const v = text === undefined ? undefined : parseJson(text);
   const machines = isRecord(v) ? str(v, "machines") : undefined;
   const dir = dirname(file);
-  const part = isRecord(v) && Array.isArray(v["partTime"]) ? v["partTime"].filter((x): x is string => typeof x === "string" && x !== "") : [];
-  return { machines: machines === undefined || machines === "" ? join(dir, "machines.txt") : expandHome(machines, dir), partTime: part };
+  const names = (key: string): string[] =>
+    isRecord(v) && Array.isArray(v[key]) ? v[key].filter((x): x is string => typeof x === "string" && x !== "") : [];
+  return { machines: machines === undefined || machines === "" ? join(dir, "machines.txt") : expandHome(machines, dir), partTime: names("partTime"), claudeOrder: names("claudeOrder") };
 }
 
 export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {

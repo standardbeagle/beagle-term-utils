@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { acct, fleet, H, NOW, probe, week } from "./fixture.test-util.ts";
-import { buildModel } from "./model.ts";
+import { buildModel, withBurn } from "./model.ts";
 import { HOLIDAY_RESET_ENDS, parseNotes } from "./notes.ts";
 import { renderPanel, unusedAtRefill } from "./panel.ts";
 import { readingOf } from "./words.ts";
@@ -13,7 +13,15 @@ test("use now: the pace pick by name, why, and its refill in the reader's local 
   const use = html.slice(html.indexOf('<section class="use'), html.indexOf("</section>"));
   assert.match(use, /<span class="eyebrow">Use now · Claude<\/span><b class="use-n" title="bob@example.com">bob<\/b>/);
   assert.match(use, /<b>96% used<\/b> · refills <time data-local="/);
-  assert.match(use, /This host \(hub\) is on <b>alice<\/b>, 86% used; it runs out ~/, "and what it is switching away from");
+  assert.match(use, /This host \(hub\) is on <b>alice<\/b>, 86% used; it runs out in ~3-6h /, "and what it is switching away from");
+  assert.match(use, /<b>3 Claude accounts together: 94% used, 69% expected by now<\/b>: all empty in ~4h\+, next refill in ~8h /, "one answer for all of them");
+});
+
+test("no Claude account has room: still says how long until there is", () => {
+  const m = buildModel([probe("hub", ["a", "b"].map((x) => acct({ id: `claude:${x}`, label: `${x}@example.com`, windows: [week(100, "2026-12-24T16:00:00Z")] })))], NOW, "hub");
+  const at = (h: number) => m.accounts.map((a) => ({ at: NOW - h * H, id: a.id, window: "week", usedPct: 100, resetsAt: Date.parse("2026-12-24T16:00:00Z") }));
+  const html = renderPanel(withBurn(m, [...at(1), ...at(0)], NOW), NOW).value;
+  assert.match(between(html, '<section class="use', "</section>"), /No Claude account has room.*2 Claude accounts together: 100% used.*all empty now, next refill in ~3d/s);
 });
 
 test("Switch to this account: only with claude-switch here, never on the account already in use here", () => {
@@ -28,7 +36,7 @@ test("heads up: running out before the refill, empty, going to waste soon, a one
   const html = renderPanel(fleet(), NOW, { notes }).value;
   const heads = html.slice(html.indexOf('<section class="heads"'), html.indexOf("</section>", html.indexOf('<section class="heads"')));
   const lines = [...heads.matchAll(/<li data-l="(\w+)">(.*?)<\/li>/gs)].map((m) => `${m[1] ?? ""}: ${(m[2] ?? "").replace(/<[^>]+>/g, "")}`);
-  assert.match(lines[0] ?? "", /^bad: alice runs out ~/, "the most urgent first: alice is empty in 4h, as the item's red dot says");
+  assert.match(lines[0] ?? "", /^bad: alice runs out in ~3-6h est., then bob$/, "the most urgent first: alice is empty in 4h, as the item's red dot says");
   assert.match(lines[1] ?? "", /^bad: carol is empty until /);
   assert.ok(lines.some((l) => l.startsWith("info: Goes unused at the current rate est.agy dev~100%at its refill ")), lines.join("\n"));
   assert.match(lines.at(-1) ?? "", /^info: One-time holiday reset not yet used: bob; use by Thu 24 Dec, 11:59 pm Pacific \(Fri 1:59 am Central\), or it's lost$/, "one closing line; a used reset is not listed");
@@ -67,7 +75,10 @@ test("unused at the refill: what the current rate leaves, nothing when it runs o
   };
   assert.equal(unusedAtRefill(read("claude:alice"), NOW), undefined, "alice runs out first");
   assert.equal(unusedAtRefill(read("claude:carol"), NOW), undefined, "carol is empty");
-  assert.deepEqual(unusedAtRefill(read("claude:bob"), NOW), { pct: 4, at: Date.parse("2026-12-22T00:00:00Z") }, "no recent change: the week's average rate");
+  assert.equal(unusedAtRefill(read("claude:bob"), NOW), undefined, "bob is next: the work goes on there before its refill");
+  const alone = buildModel([probe("hub", [acct({ id: "claude:bob", label: "bob@example.com", windows: [week(80, "2026-12-22T00:00:00Z")] })])], NOW, "hub").accounts[0];
+  if (alone === undefined) throw new Error("no account");
+  assert.deepEqual(unusedAtRefill(readingOf(alone, NOW), NOW), { pct: 16, at: Date.parse("2026-12-22T00:00:00Z") }, "no readings over time: the week's average rate");
   const untouched = buildModel([probe("hub", [acct({ id: "claude:d", label: "d@example.com", windows: [week(0, "2026-12-24T16:00:00Z")] })])], NOW, "hub").accounts[0];
   if (untouched === undefined) throw new Error("no account");
   assert.deepEqual(unusedAtRefill(readingOf(untouched, NOW), NOW), { pct: 100, at: NOW + 72 * H }, "untouched: all of it");
@@ -81,11 +92,13 @@ test("graph and text apart: the bars are all in the chart, the words all in the 
   const details = between(html, '<section class="details"', "</section>");
   assert.equal(html.replace(chart, "").includes('class="meter'), false, "no bar outside the chart");
   assert.equal(chart.match(/class="grp"/g)?.length, details.match(/<tr id=/g)?.length, "the same accounts in both");
+  assert.equal(chart.match(/class="grp all"/g)?.length, 1, "and one row for all Claude accounts together");
   assert.doesNotMatch(chart, /<time|data-in=|class="state/, "no times and no states among the bars");
   assert.match(chart, /<span class="wn">week<\/span><span class="meter bad"[^>]*>.*?<\/span><b class="wv">86%<\/b><span class="wn">5h<\/span>/s, "the window that binds first, then the others");
-  assert.match(details, /over pace<\/span><div class="muted">pace: 44% by now<\/div>/);
+  assert.match(details, /in use<\/span><\/td>\n<td data-h="Runs out"><span class="bad">in ~3-6h<\/span> <span class="muted">· then bob<\/span>/);
+  assert.match(details, /under pace<\/span><div class="muted">pace: 25% by now<\/div>/, "Codex keeps its pace");
   assert.match(details, /<div class="muted">5h: <span data-in=/, "the other windows' refills are words too");
-  assert.match(html, /<b class="tick" style="left:44%" title="pace: 44% by now"><\/b>/);
+  assert.match(html, /<b class="tick" style="left:25%" title="pace: 25% by now"><\/b>/);
   assert.match(html, /<summary>2 hosts<\/summary><div>(hub, box1|box1, hub)<\/div>/);
   assert.doesNotMatch(html, /data-local="NaN"/);
 });

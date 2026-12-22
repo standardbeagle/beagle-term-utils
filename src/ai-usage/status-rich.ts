@@ -8,9 +8,10 @@
 // in all, a 160-character long text. What does not fit is counted in a last note, never cut mid-way by the daemon.
 
 import { TOOL_NAME, type UsageModel } from "./model.ts";
+import { claudeTogether } from "./pace.ts";
 import { ICON, readingTone, segment, statusText, textWidth } from "./status-line.ts";
 import { otherParts, othersOf, placesText } from "./tooltip.ts";
-import { blockedWords, leadOf, LEGEND, ordered, type Reading, rateWords, shortName, usedLine, whenLine } from "./words.ts";
+import { blockedWords, leadOf, LEGEND, ordered, type Reading, rateWords, shortName, togetherLine, usedLine, whenLine } from "./words.ts";
 import { NARROW, NORMAL, WIDE, type StatusRich, type StatusSegment, type StatusTooltipRow, type StatusTooltipSection } from "../lib/status.ts";
 
 export const MAX_SEGMENTS = 6;
@@ -69,10 +70,12 @@ export function statusRich(m: UsageModel, now: number, width: number): StatusRic
   const room = Math.min(MAX_ROWS_PER_SECTION, MAX_ROWS - (sections[0]?.rows?.length ?? 0));
   const shown = otherRows.length > room ? otherRows.slice(0, room - 1) : otherRows;
   if (shown.length > 0) sections.push({ heading: "Other accounts", rows: shown });
+  const together = claudeTogether(m, now);
   const notes = [
+    ...(together === undefined ? [] : [togetherLine(together, now)]),
     ...(otherRows.length > shown.length ? [`+${String(otherRows.length - shown.length)} more in the table`] : []),
     ...(m.hostErrors.length === 0 ? [] : [`Not read: ${m.hostErrors.map((e) => e.host).join(", ")}`]),
-    ...(readable.some((r) => r.expectedPct !== undefined) ? [LEGEND] : []),
+    ...(together !== undefined || readable.some((r) => r.expectedPct !== undefined) ? [LEGEND] : []),
   ];
   if (notes.length > 0) sections.push({ note: notes.join(" · ") });
 

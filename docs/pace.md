@@ -19,8 +19,8 @@ deadline the line is 100: whatever is left may all be used before the reset. Tha
 
 An account is **over** pace when it is more than 5 points above its line, or above its line and projected to run dry
 before its deadline. It is **under** when it is more than 5 points below its line with no early run-dry projected.
-Anything in between is **on** pace. The projection uses the recent rate from the last 6 h of readings (burn.ts) when
-there is one, and the week's average otherwise.
+Anything in between is **on** pace. For Codex the projection uses the recent rate from the last 6 h of readings (burn.ts)
+when there is one, and the week's average otherwise. For Claude it comes from the forecast below.
 
 Why 5/7 for Claude: a Claude account that keeps to its line runs dry two days before its reset. With several accounts
 whose weeks start on different days, one of the others is always mid-week with room. Codex is the overflow, so it is paced
@@ -30,6 +30,58 @@ The arithmetic for the fleet: n Claude accounts give n × 100% a week, or n × 0
 pacing each account may burn 0.83% an hour while it is the one in use. A single account burning 3.4% an hour is about four
 times its pace. It is also nearly twice what three accounts can sustain together.
 
+## How long the Claude accounts last
+
+People use Claude accounts **one at a time**: one is worked hard until it is nearly empty, then they sign in to the next.
+A line through one account's own readings is wrong for that. The account just switched to seems to last for days, the one
+just left seems to run out, and the ones waiting get a time that means nothing. The work goes on across a switch, so
+`src/ai-usage/forecast.ts` forecasts the accounts together:
+
+- **The rate** is the use of all Claude accounts added up. For the next 6 h it is the mean of the last hour's and the last
+  6 hours' rate. After that it is the last day's average, because a burst does not go on for days.
+- **In use** is the account whose week rose last. A switch therefore shows with the first point used on the new account,
+  and that account gets the rate the work already had.
+- **The order** after it is yours (`claudeOrder` in the config file), else the soonest reset first among those with room.
+- **The range** is the same forecast at 1.5 times the rate and at the rate divided by 1.5. Where the slower rate lasts to
+  the refill, only the early end is said (`~3h+ to empty`).
+- **A full 5 h limit** keeps an account out until it frees: the work goes to another one, or waits.
+
+Only the account in use gets a time to empty. The others say `not in use`. One line says how long all of them last
+together, against the next refill. With less than 15 minutes between readings, or none in the last day, there is no
+forecast, and each account is said against its own pace line.
+
+### How good the estimates are
+
+Measured by replaying 35 hours of real readings of four accounts. At every reading the forecast was made from what was
+known then, and compared with what was read later. "Before" is the line through each account's own last 6 h. The error is
+in percentage points of an account, averaged over the accounts that were moving
+(a reading comes about every five minutes):
+
+| ahead | before | now | readings |
+| --- | --- | --- | --- |
+| 1 h | 2.2 | 1.8 | 555 |
+| 3 h | 6.2 | 4.6 | 539 |
+| 6 h | 12.6 | 9.5 | 458 |
+
+Time to empty, for the two accounts worked until they were (nearly) empty: 1.8 h off before and 1.7 h now for the first
+(177 readings), 9.5 h before and 6.1 h now for the second (307 readings; the median went from 1.0 h to 0.9 h). The true
+time was inside the range in 72% and 65% of the readings.
+
+What two days cannot show, and what is therefore not modelled or not proven:
+
+- **Time of day.** The recording has two nights, and they differ. Nothing is assumed about nights or weekends.
+- **Switches.** There are two in it, and only one could be scored: to an account with 3% left, after which the work
+  slowed down. Just after that switch the forecast was worse than before 1 h and 3 h ahead (1.8 and 2.2 points against
+  0.5 and 1.3) and better 6 h ahead (2.4 against 6.4).
+- **All of them empty at once.** It did not happen, so that estimate has not been checked against an event.
+- **Different allowances.** One account's percentage rose twice as fast as another's, but Codex use rose at the same time,
+  so it was probably more work. All accounts count alike.
+- **Early refills.** Two accounts were refilled ahead of time. No forecast can know that; the replay leaves them out.
+
+These numbers come from a one-off script. `src/ai-usage/forecast.test.ts` repeats the comparison in a simpler form: it
+replays an anonymous copy of the recording every 15 minutes, counts idle accounts too, and fails if the forecast is no
+longer clearly closer than the line per account. It does not check the time to empty.
+
 ## The signal
 
 `ai-usage pace` picks the Claude account a new session should use. It takes the account that **resets soonest and still
@@ -37,6 +89,8 @@ has room under its pace line**, skipping any that are over, used up, or blocked 
 an account exists and 1 when none does. That exit 1 is "the fleet is over pace". `--json` gives the full report (with each account's `windows`, the short limits too), and
 `--launch` prints the `CLAUDE_CONFIG_DIR` that starts that account on this host. Each per-account config dir under
 `~/.claude-accounts/<name>` is read as its own sign-in, so the launcher can find it.
+
+With `claudeOrder` set, it takes the first of those in your order instead of the soonest reset.
 
 The alert works the same way, one notice per account per episode. It goes up when an account is projected to run dry an
 hour or more before its deadline, which is hours ahead of the low alert's 10%. The notice stays unchanged while the
@@ -52,20 +106,25 @@ notice, and it must fail.
 
 ## Reading it
 
-Every surface says the same thing in the same words (`src/ai-usage/words.ts`): how much of the window is **used**, how
-much its pace line **expects by now**, the state (`under pace`, `on pace`, `over pace`, `empty`), and when it **runs
-empty** at its rate if that is before its reset:
+Every surface says the same thing in the same words (`src/ai-usage/words.ts`): how much of the window is **used**, the
+state, and when it **runs empty** if that is before its reset. A Claude account is `in use`, `not in use` or `empty`, and
+what its budget **expects by now** is said once, for all Claude accounts together. A Codex account is `under pace`,
+`on pace`, `over pace` or `empty` against its own line:
 
 ```
-✻ alice ▰▰▰┃▰▰▱ 86% used · ~4h to empty                          status item
-over pace · 86% used, 44% expected by now · 3.3%/h now          tooltip status line
-~4h to empty, est. Mon 20:15Z · resets in ~5d                    tooltip detail line
-✻ Claude bob (use next) · on pace · 96% used (4% left) · …      the account `ai-usage pace` picks
+✻ alice ▰▰▰▰▰▱ 86% used · ~3-6h to empty                         status item
+in use · 86% used · 3.3%/h now                                  tooltip status line
+~3-6h to empty, then bob · resets in ~5d                        tooltip detail line
+✻ Claude bob (use next) · 96% used (4% left) · resets in ~8h    the account `ai-usage pace` picks
+✻ Claude dana · not in use · 40% used · resets in ~3d           one that waits
+◎ Codex dev · under pace · 15% used · resets in ~5d             Codex, against its own line
+3 Claude accounts together: 94% used, 69% expected by now · all empty in ~4h+, next refill in ~8h
 ```
 
-The bar fills with what is used; the `┃` tick is the pace line. Filled cells past the tick are over pace. The time to
-empty is a projection from a rate, so it is approximate (`~`) and its clock is rounded to the quarter hour; a reset time
-is exact. The picked account says how much is left when that is under 15%, so a near-full account to move to does not
+The bar fills with what is used; the `┃` tick, where there is one, is the pace line. Filled cells past the tick are over
+pace. The time to empty is an estimate, so it is a range (`~3-6h`), or `~4h+` when at a slower rate it lasts until the
+reset, or approximate (`~`) with its clock rounded to the
+quarter hour where it comes from one account's own rate; a reset time is exact. The picked account says how much is left when that is under 15%, so a near-full account to move to does not
 read as calm.
 
 ## What moves work off Opus when over pace

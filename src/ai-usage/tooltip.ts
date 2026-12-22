@@ -17,9 +17,9 @@
 // Every word comes from words.ts, the vocabulary the item, `ai-usage pace`, the alert and the table share.
 
 import { TOOL_NAME, TOOL_ORDER, type UsageModel } from "./model.ts";
-import { paceReport, utcClock } from "./pace.ts";
+import { claudeTogether, paceReport, utcClock } from "./pace.ts";
 import { ICON, PROVIDER, textWidth } from "./status-line.ts";
-import { blockedWords, leadOf, LEGEND, ordered, type Reading, rateWords, roomText, shortName, usedLine, whenLine, whenShort } from "./words.ts";
+import { blockedWords, leadOf, LEGEND, ordered, pickState, type Reading, rateWords, roomText, shortName, togetherShort, usedLine, whenLine, whenShort } from "./words.ts";
 
 export const WRAP = 72;
 /** The daemon's tooltip bound (StatusItemText.MaxTitleChars), in UTF-16 units as both sides count. */
@@ -71,7 +71,7 @@ export function otherParts(r: Reading, now: number, next = false): { who: string
   if (r.usedPct === undefined) return { who, what: "no usage reported" };
   const window = r.pace === undefined && r.window !== undefined ? ` (${r.window})` : "";
   const room = next ? roomText(r.usedPct) : "";
-  const parts = [r.state, `${String(Math.round(r.usedPct))}% used${room}${window}`, whenShort(r, now)];
+  const parts = [next ? pickState(r) : r.state, `${String(Math.round(r.usedPct))}% used${room}${window}`, whenShort(r, now)];
   return { who, what: parts.filter((x) => x !== undefined).join(" · ") };
 }
 
@@ -95,8 +95,9 @@ export function statusTooltip(m: UsageModel, now: number, max: number = MAX_TITL
   const rest = othersOf(m, now, lead);
   const paced = (lead?.pace !== undefined ? 1 : 0) + rest.filter(({ r }) => r.pace !== undefined && r.usedPct !== undefined).length > 0;
   const notRead = m.hostErrors.length === 0 ? "" : ` · ${m.hostErrors.map((e) => e.host).join(", ")} not read`;
+  const together = claudeTogether(m, now);
   const more = (left: number): string => (left > 0 ? ` · +${String(left)} more in the table` : "");
-  const tail = (left: number): string[] => [...(paced ? [LEGEND] : []), `as of ${utcClock(m.at)}${notRead}${more(left)}`];
+  const tail = (left: number): string[] => [...(together === undefined || together.count < 2 ? [] : [togetherShort(together, now)]), ...(paced ? [LEGEND] : []), `as of ${utcClock(m.at)}${notRead}${more(left)}`];
   const head = lead === undefined ? ["No account read"] : leadBlock(lead, now, m.here);
   const others = rest.map(({ r, next }) => otherLine(r, now, next));
   const render = (n: number): string => {
