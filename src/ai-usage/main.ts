@@ -2,6 +2,7 @@
 import { runView } from "../lib/view.ts";
 import { act } from "./act.ts";
 import { paceMain } from "./pace-cmd.ts";
+import { scoreMain } from "./score-cmd.ts";
 import { tokensMain } from "./tokens-cmd.ts";
 import { serviceMain } from "./service.ts";
 import { DEFAULT_LOW_PERCENT, usageAlerts } from "./alerts.ts";
@@ -41,7 +42,7 @@ Over pace: an account projected empty an hour or more before its budget allows (
 Codex: the whole week) raises one notice, hours ahead, and "back on pace" when it is. Claude accounts are used one at a
 time, so only the one in use gets a time to empty; the others say "not in use", and one line says how long all of them
 last together. Which one comes next: the soonest reset, or your own order ("claudeOrder" in the config file). \`ai-usage pace\` says which
-Claude account a new session should use (ai-usage pace --help).
+Claude account a new session should use (ai-usage pace --help). \`ai-usage score\` says how far off those times were.
 
 Where the tokens go: \`ai-usage tokens\` reads every host's agent logs and says what the prompts were made of, what
 compaction, caching and subagents cost, per provider and model, and what to change first (ai-usage tokens --help).
@@ -55,7 +56,7 @@ never leave it and are never refreshed. An account signed in on several hosts is
 
 const argv = process.argv.slice(2);
 process.exitCode = argv[0] === "pace" ? await paceMain(argv.slice(1)) : argv[0] === "service" ? await serviceMain(argv.slice(1))
-  : argv[0] === "tokens" ? await tokensMain(argv.slice(1)) : await runView(
+  : argv[0] === "tokens" ? await tokensMain(argv.slice(1)) : argv[0] === "score" ? scoreMain(argv.slice(1)) : await runView(
   {
     name: "ai-usage",
     title: "AI usage",

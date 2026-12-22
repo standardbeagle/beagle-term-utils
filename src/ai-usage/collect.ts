@@ -9,6 +9,7 @@ import { run } from "../lib/proc.ts";
 import { readConfig } from "../lib/config.ts";
 import { latestFile, readLatest } from "../lib/latest.ts";
 import { buildModel, claudeNames, dropDuplicateHosts, hereHost, type HostProbe, parseLatest, type UsageModel, withBurn } from "./model.ts";
+import { recordEstimates } from "./estimates.ts";
 import type { ForecastOptions } from "./forecast.ts";
 import { readSamples, recordSamples, samplesOf } from "./samples.ts";
 import type { ProbeResult } from "./probe.ts";
@@ -63,9 +64,13 @@ function forecastOptions(): ForecastOptions {
   return { order: readConfig().claudeOrder, known: claudeNames(readLatest(latestFile("ai-usage"), parseLatest)?.model) };
 }
 
-/** Record the model's readings (samples.ts) and give it what everything recorded says about the time ahead. */
+/** Record the model's readings (samples.ts), give it what everything recorded says about the time ahead, and record that
+ * estimate too (estimates.ts). */
 function withRecord(m: UsageModel): UsageModel {
-  return withBurn(m, recordSamples(samplesOf(m), m.at), m.at, forecastOptions());
+  const samples = recordSamples(samplesOf(m), m.at);
+  const out = withBurn(m, samples, m.at, forecastOptions());
+  recordEstimates(out.claude, samples, m.at);
+  return out;
 }
 
 /** Probe one host again and rebuild the model with its new answer, the other hosts as last read. */
