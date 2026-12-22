@@ -42,7 +42,7 @@ test("the holiday reset line: gone after the deadline; an account signed in nowh
   assert.doesNotMatch(text(HOLIDAY_RESET_ENDS), /holiday/);
 });
 
-test("an account nobody knew gets its card, and its Switch, once it is signed in somewhere", () => {
+test("an account nobody knew gets its row, and its Switch, once it is signed in somewhere", () => {
   const erin = probe("box9", [acct({ id: "claude:erin", label: "erin@example.com", windows: [week(0, "2026-12-26T00:00:00Z")] })]);
   const html = renderPanel(buildModel([erin], NOW, "hub"), NOW, { canSwitch: true }).value;
   assert.match(html, /<span class="nm" title="erin@example.com">erin<\/span>/);
@@ -54,7 +54,7 @@ test("accounts with only a balance share one row; an unused allowance has one wo
   const html = renderPanel(buildModel([probe("hub", [pay("one", "$19.10"), pay("two", "$9.76")])], NOW, "hub"), NOW).value;
   assert.equal(html.match(/class="balances"/g)?.length, 1);
   assert.match(html, /one<\/span> <b>\$19\.10<\/b>.*two<\/span> <b>\$9\.76<\/b>/s);
-  assert.doesNotMatch(html, /<article/);
+  assert.doesNotMatch(html, /<tr id=/);
   assert.doesNotMatch(renderPanel(fleet(), NOW, { notes: parseNotes(undefined) }).value, /[Gg]oing unused|lost/);
 });
 
@@ -73,21 +73,33 @@ test("unused at the refill: what the current rate leaves, nothing when it runs o
   assert.deepEqual(unusedAtRefill(readingOf(untouched, NOW), NOW), { pct: 100, at: NOW + 72 * H }, "untouched: all of it");
 });
 
-test("each card: big % used, the meter with its pace tick, where it is signed in as a count with the list behind it", () => {
+const between = (s: string, from: string, to: string): string => s.slice(s.indexOf(from), s.indexOf(to, s.indexOf(from)));
+
+test("graph and text apart: the bars are all in the chart, the words all in the table", () => {
   const html = renderPanel(fleet(), NOW, { notes }).value;
-  assert.match(html, /<div class="big"><b>86%<\/b><span>used<\/span><span class="muted exp">pace: 44% by now<\/span><\/div>/);
+  const chart = between(html, '<section class="chart"', "</section>");
+  const details = between(html, '<section class="details"', "</section>");
+  assert.equal(html.replace(chart, "").includes('class="meter'), false, "no bar outside the chart");
+  assert.equal(chart.match(/class="grp"/g)?.length, details.match(/<tr id=/g)?.length, "the same accounts in both");
+  assert.doesNotMatch(chart, /<time|data-in=|class="state/, "no times and no states among the bars");
+  assert.match(chart, /<span class="wn">week<\/span><span class="meter bad"[^>]*>.*?<\/span><b class="wv">86%<\/b><span class="wn">5h<\/span>/s, "the window that binds first, then the others");
+  assert.match(details, /over pace<\/span><div class="muted">pace: 44% by now<\/div>/);
+  assert.match(details, /<div class="muted">5h: <span data-in=/, "the other windows' refills are words too");
   assert.match(html, /<b class="tick" style="left:44%" title="pace: 44% by now"><\/b>/);
-  assert.match(html, /<summary>Signed in on 2 hosts<\/summary><div>(hub, box1|box1, hub)<\/div>/);
+  assert.match(html, /<summary>2 hosts<\/summary><div>(hub, box1|box1, hub)<\/div>/);
   assert.doesNotMatch(html, /data-local="NaN"/);
 });
 
-test("the Claude cards come first, the pick first among them; other tools after", () => {
+test("the Claude accounts come first, the pick first among them; other tools after", () => {
   const html = renderPanel(fleet(), NOW).value;
-  const cards = html.slice(html.indexOf('<div class="cards'));
+  const cards = html.slice(html.indexOf('<section class="chart'));
   const at = (label: string): number => cards.indexOf(`<span class="nm" title="${label}">`);
   assert.ok(at("bob@example.com") < at("alice@example.com"), "the pick first");
   assert.ok(at("alice@example.com") < at("carol@example.com"), "then the one in use here");
-  assert.ok(html.indexOf("Other tools") > html.lastIndexOf('data-f-tool="claude"'));
+  for (const block of ["chart", "details"]) {
+    const s = between(html, `<section class="${block}"`, "</section>");
+    assert.ok(s.indexOf('data-f-tool="codex"') > s.lastIndexOf('data-f-tool="claude"'), block);
+  }
 });
 
 test("hosts and providers: collapsed at the bottom; a part-time host is asleep, not an error; unread accounts say why", () => {
@@ -102,8 +114,8 @@ test("hosts and providers: collapsed at the bottom; a part-time host is asleep, 
   assert.match(html, /<span class="host asleep"[^>]*><i><\/i>sleepy <span class="muted">asleep<\/span>/);
   assert.match(html, /<div class="note bad"><b>down<\/b> unreachable: timed out<\/div>/);
   assert.match(html, /<b>opencode kimi<\/b> <span class="muted">no usage reported \(no active plan\?\)<\/span>/);
-  assert.doesNotMatch(html.slice(0, html.indexOf('<details class="more"')), /kimi/, "an unread account is not a card");
-  assert.ok(html.indexOf('<details class="more"') > html.indexOf("Other tools") || !html.includes("Other tools"));
+  assert.doesNotMatch(html.slice(0, html.indexOf('<details class="more"')), /kimi/, "an unread account is in neither");
+  assert.ok(html.indexOf('<details class="more"') > html.indexOf('<section class="details"'));
 });
 
 test("notes: only used or unused is kept; a missing or broken file is no notes", () => {

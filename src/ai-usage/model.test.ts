@@ -159,7 +159,7 @@ test("renderings: headroom per tool, hosts compressed, failures shown, names esc
   assert.equal(brief(m), "claude 53% used · agy 5% used · 1 hosts not read");
   assert.ok(!html.includes("<b>me</b>"), "labels are escaped");
   assert.ok(html.includes("1 not read"));
-  assert.match(html, /<article class="card[^"]*" id="acct-[^"]+" data-row data-f-tool="claude" data-f-host="box1">/);
+  assert.match(html, /<tr id="acct-[^"]+" data-row data-f-tool="claude" data-f-host="box1">/);
   assert.deepEqual(m.hosts, [{ host: "box1" }, { host: "winbox", error: "no node on this host (install node >= 26 there)" }]);
   assert.match(html, /data-action="recheck" data-args="\{&#34;host&#34;:&#34;winbox&#34;\}"/);
   assert.match(html, /<select data-filter="tool"><option value="">every tool<\/option><option value="agy">agy<\/option>/);

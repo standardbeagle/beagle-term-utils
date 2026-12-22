@@ -252,11 +252,11 @@ waste, in that order:
   account this host is on now. With `claude-switch` on PATH, a **Switch to …** button.
 - **Heads up**: accounts that run out before they refill, empty ones, the allowance going unused at the current rate
   and when it refills, and the one-time holiday resets still unused, with their deadline (`account-notes.json`).
-- **Claude**, one card per account (four, two or one to a row, never three and one): name, a big % used, a bar with
-  the pace tick, when it runs out (an estimate, to the hour), when it refills, what will go unused, the other windows,
-  and where it is signed in (a count; the list behind it).
-- **Other tools**: the same cards for Codex, agy and opencode; pay-as-you-go
-  accounts share one row, each with its balance.
+- **Used**, the chart: every window of every account as a bar on one 0-100% scale, Claude's first and the pick on top,
+  with the pace tick. Names, bars and percentages only.
+- **Details**, the table: the same accounts in words. State and pace, when it runs out (an estimate, to the hour), when
+  it refills, what will go unused, where it is signed in (a count; the list behind it) and **Switch**. In a narrow
+  panel it is a block per account; pay-as-you-go accounts share one row, each with its balance.
 - **Hosts and providers**, folded at the bottom: every host with its ↻, hosts asleep by design, the accounts that
   could not be read and why, and the filters.
 
