@@ -445,39 +445,11 @@ async function opencode(home: string): Promise<Account[]> {
     });
   }
 
-  const kimiKey = key("kimi-code-plan-global") ?? key("kimi-for-coding");
-  if (kimiKey !== undefined) {
-    add("kimi-for-coding", kimiKey, "Kimi coding plan", async () => {
-      const d = await http("https://api.kimi.com/coding/v1/usages", { Authorization: `Bearer ${kimiKey}` });
-      const out: UsageWindow[] = [];
-      const u = o(d, "usage");
-      const used = n(u, "used");
-      const limit = n(u, "limit");
-      if (used !== undefined && limit !== undefined && limit > 0) {
-        out.push({ name: "plan", usedPct: Math.round((100 * used) / limit), ...opt("resetsAt", epochMs(s(u, "resetTime"))) });
-      }
-      for (const [w, v] of Object.entries(o(d, "usages") ?? {})) {
-        if (!isJ(v)) continue;
-        out.push({
-          name: w.replace(/^limit_/, ""),
-          usedPct: Math.round(100 * (n(v, "used_ratio") ?? 0)),
-          ...opt("resetsAt", epochMs(s(v, "reset_time"))),
-        });
-      }
-      return out;
-    });
-  }
-
-  const balances: readonly [string, string][] = [
-    ["deepseek", "https://api.deepseek.com/user/balance"],
-    ["moonshotai", "https://api.moonshot.ai/v1/users/me/balance"],
-  ];
-  for (const [name, url] of balances) {
-    const k = key(name);
-    if (k === undefined) continue;
-    add(name, k, "pay as you go", async () => {
-      const d = await http(url, { Authorization: `Bearer ${k}` });
-      const bal = n(o(d, "data"), "available_balance") ?? n(list(d, "balance_infos")[0], "total_balance");
+  const deepseek = key("deepseek");
+  if (deepseek !== undefined) {
+    add("deepseek", deepseek, "pay as you go", async () => {
+      const d = await http("https://api.deepseek.com/user/balance", { Authorization: `Bearer ${deepseek}` });
+      const bal = n(list(d, "balance_infos")[0], "total_balance");
       return bal === undefined ? [] : [{ name: "balance", remaining: `$${bal.toFixed(2)}` }];
     });
   }
