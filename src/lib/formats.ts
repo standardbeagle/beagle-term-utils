@@ -2,14 +2,18 @@
 // 8601 UTC in --json, files and logs) and asks here for the text: formats.test.ts fails on a toLocale*/Intl date
 // format anywhere else. The panel's page has a copy that runs in the window (lib/page.ts), with the window's own zone.
 //
-// Whose formats: this host's. The zone is what node reads from the system (or TZ); the locale is the first of LC_ALL,
+// Whose formats: those of the BeagleTerm window in use, once it has told them (lib/viewer.ts), else this host's. There the zone is what node reads from the system (or TZ); the locale is the first of LC_ALL,
 // LC_TIME and LANG, as `date` reads them, else the system's.
+
+import { isRecord } from "./json.ts";
 
 export interface Formats {
   /** BCP 47. */
   readonly locale: string;
   /** IANA. */
   readonly timeZone: string;
+  /** The clock the user chose; without it, the locale's own. */
+  readonly hourCycle?: "h12" | "h23";
 }
 
 /** "de_DE.UTF-8" as "de-DE"; the C locale, which asks for no country's habits, as "en-GB" (24-hour, day first). */
@@ -41,6 +45,28 @@ export function hostFormats(env: Readonly<Record<string, string | undefined>> = 
   return { locale: localeOfPosix(posix) ?? sys.locale, timeZone: usableZone(sys.timeZone) };
 }
 
+/** What `beaglectl formats --json` answered, or undefined when no window has reported or node cannot use it. */
+export function windowFormats(v: unknown): Formats | undefined {
+  if (!isRecord(v) || v["source"] === "host") return undefined;
+  const { locale, timeZone, hourCycle } = v;
+  if (typeof locale !== "string" || typeof timeZone !== "string" || timeZone === "" || usableZone(timeZone) !== timeZone) return undefined;
+  try {
+    const tag = Intl.getCanonicalLocales(locale)[0];
+    return tag === undefined ? undefined : { locale: tag, timeZone, ...(hourCycle === "h12" || hourCycle === "h23" ? { hourCycle } : {}) };
+  } catch {
+    return undefined;
+  }
+}
+
+let told: Formats | undefined;
+
+/** Use what the window told from now on. True when that changes how a time is said. */
+export function tellFormats(f: Formats | undefined): boolean {
+  const before = JSON.stringify(formats());
+  told = f;
+  return JSON.stringify(formats()) !== before;
+}
+
 let forced: Formats | undefined;
 
 /** Tests: say every time as `f` would read it. */
@@ -49,7 +75,7 @@ export function useFormats(f: Formats | undefined): void {
 }
 
 export function formats(): Formats {
-  return forced ?? hostFormats();
+  return forced ?? told ?? hostFormats();
 }
 
 const made = new Map<string, Intl.DateTimeFormat>();
@@ -58,7 +84,7 @@ function say(at: number, o: Intl.DateTimeFormatOptions): string {
   const f = formats();
   const key = JSON.stringify([f, o]);
   let d = made.get(key);
-  if (d === undefined) made.set(key, d = new Intl.DateTimeFormat(f.locale, { ...o, timeZone: f.timeZone }));
+  if (d === undefined) made.set(key, d = new Intl.DateTimeFormat(f.locale, { ...o, ...(f.hourCycle !== undefined && (o.hour ?? o.timeStyle) !== undefined ? { hourCycle: f.hourCycle } : {}), timeZone: f.timeZone }));
   // ICU puts a narrow no-break space before AM/PM, which many terminal fonts lack.
   return d.format(at).replaceAll("\u202f", " ");
 }
@@ -67,7 +93,8 @@ const halfDay = new Map<string, boolean>();
 
 /** "1:55 PM" on a 12-hour clock, "05:00" on a 24-hour one: "numeric" alone would say "5:00" there. */
 function time(): Intl.DateTimeFormatOptions {
-  const { locale } = formats();
+  const { locale, hourCycle } = formats();
+  if (hourCycle !== undefined) return { hour: hourCycle === "h12" ? "numeric" : "2-digit", minute: "2-digit" };
   let h12 = halfDay.get(locale);
   if (h12 === undefined) halfDay.set(locale, h12 = new Intl.DateTimeFormat(locale, { hour: "numeric" }).resolvedOptions().hour12 === true);
   return { hour: h12 ? "numeric" : "2-digit", minute: "2-digit" };
@@ -128,4 +155,24 @@ export function splitInstants(text: string): (string | number)[] {
 /** The same text with each instant said as dayClock. */
 export function localInstants(text: string, now: number): string {
   return splitInstants(text).map((s) => typeof s === "number" ? dayClock(s, now) : s).join("");
+}
+
+const numbers = new Map<string, Intl.NumberFormat>();
+
+function sayNumber(x: number, o: Intl.NumberFormatOptions): string {
+  const { locale } = formats();
+  const key = JSON.stringify([locale, o]);
+  let n = numbers.get(key);
+  if (n === undefined) numbers.set(key, n = new Intl.NumberFormat(locale, o));
+  return n.format(x);
+}
+
+/** "12,345.6" with exactly `digits` decimals. */
+export function number(x: number, digits = 0): string {
+  return sayNumber(x, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+/** An amount in US dollars, "$1,234" or "1.234 $", with exactly `digits` decimals. */
+export function dollars(x: number, digits = 0): string {
+  return sayNumber(x, { style: "currency", currency: "USD", currencyDisplay: "narrowSymbol", minimumFractionDigits: digits, maximumFractionDigits: digits });
 }

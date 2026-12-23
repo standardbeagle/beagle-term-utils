@@ -1,5 +1,6 @@
 // `ai-usage tokens` as text and as a panel. The panel keeps the house rule: a block is a chart or a table, never both.
 
+import { number } from "../lib/formats.ts";
 import { html, type Html } from "../lib/html.ts";
 import { LIMITS } from "./tokens-probe.ts";
 import {
@@ -45,7 +46,7 @@ function tables(r: TokensReport): Table[] {
   out.push({
     title: "Cache lost", note: "a prompt already paid for, sent again at full price",
     head: ["tool", "waited too long", "", "model changed", "", "prompt changed", ""], words: 1,
-    rows: compacting.map(({ t, v }) => [TOOL_NAMES[t], ...(["idle", "model", "changed"] as const).flatMap((c) => (v.rewrites[c].calls === 0 ? ["0", ""] : [`${v.rewrites[c].calls.toLocaleString("en-US")} times`, usd(v.rewrites[c].usd)]))]),
+    rows: compacting.map(({ t, v }) => [TOOL_NAMES[t], ...(["idle", "model", "changed"] as const).flatMap((c) => (v.rewrites[c].calls === 0 ? ["0", ""] : [`${number(v.rewrites[c].calls)} times`, usd(v.rewrites[c].usd)]))]),
   });
   out.push({
     title: "Costliest runs", head: ["session", "host", "project", "agent", "cost", "calls", "peak", "compactions"], words: 4,

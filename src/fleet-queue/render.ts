@@ -2,20 +2,20 @@ import { actionButton } from "../lib/actions.ts";
 import { choose, filterBar, toggle, token } from "../lib/filter.ts";
 import { ago, dot, html, type Html, pill, type Tone } from "../lib/html.ts";
 import { mdText } from "../lib/pin.ts";
-import { clock } from "../lib/formats.ts";
+import { clock, number } from "../lib/formats.ts";
 import { duration } from "../lib/time.ts";
 import type { Owner, QueueModel, Task, TaskState } from "./model.ts";
 
 const TONE: Record<TaskState, Tone> = { running: "ok", stalled: "bad", waiting: "warn", held: "info" };
 
 function gb(mb: number): string {
-  return mb >= 1024 ? `${(mb / 1024).toFixed(mb >= 10240 ? 0 : 1)}G` : `${Math.round(mb)}M`;
+  return mb >= 1024 ? `${number(mb / 1024, mb >= 10240 ? 0 : 1)}G` : `${number(mb)}M`;
 }
 
 /** What the task books: "4c 6.0G". */
 export function sizeText(t: Task): string {
   const parts: string[] = [];
-  if (t.cores !== undefined) parts.push(`${Number(t.cores.toFixed(1))}c`);
+  if (t.cores !== undefined) parts.push(`${number(t.cores, Number.isInteger(Number(t.cores.toFixed(1))) ? 0 : 1)}c`);
   if (t.memMb !== undefined) parts.push(gb(t.memMb));
   return parts.join(" ");
 }
@@ -23,9 +23,9 @@ export function sizeText(t: Task): string {
 /** What the task uses: "2.6c now · peak 7.6c 1.6G". */
 export function useText(t: Task): string {
   const parts: string[] = [];
-  if (t.state === "running" && t.cpuNow !== undefined) parts.push(`${t.cpuNow.toFixed(1)}c now`);
+  if (t.state === "running" && t.cpuNow !== undefined) parts.push(`${number(t.cpuNow, 1)}c now`);
   if (t.peakCores !== undefined && t.peakCores > 0) {
-    parts.push(`peak ${t.peakCores.toFixed(1)}c${t.peakMemMb !== undefined && t.peakMemMb > 0 ? ` ${gb(t.peakMemMb)}` : ""}`);
+    parts.push(`peak ${number(t.peakCores, 1)}c${t.peakMemMb !== undefined && t.peakMemMb > 0 ? ` ${gb(t.peakMemMb)}` : ""}`);
   }
   return parts.join(" · ");
 }

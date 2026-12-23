@@ -3,11 +3,11 @@ import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { clock, dateClock, dayClock, dayClockZone, hostFormats, localeOfPosix, localInstants, useFormats } from "./formats.ts";
+import { clock, dateClock, dayClock, dayClockZone, dollars, hostFormats, localeOfPosix, localInstants, number, tellFormats, useFormats, windowFormats } from "./formats.ts";
 
 const NOW = Date.parse("2026-12-21T16:00:00Z");
 const H = 3_600_000;
-afterEach(() => { useFormats(undefined); });
+afterEach(() => { useFormats(undefined); tellFormats(undefined); });
 
 test("an instant is said in the viewer's zone, clock and language", () => {
   const says = (locale: string, timeZone: string): string => {
@@ -21,6 +21,26 @@ test("an instant is said in the viewer's zone, clock and language", () => {
   assert.equal(dayClock(Date.parse("2026-12-22T05:00:00Z"), NOW), "Tue 05:00", "two digits on a 24-hour clock");
   assert.equal(says("de-DE", "Europe/Berlin"), "Mo., 20:00");
   assert.match(says("ar-EG", "Africa/Cairo"), /٩:٠٠/, "its own digits");
+});
+
+test("a window's report decides, its clock over the locale's; what node cannot use is ignored", () => {
+  const f = windowFormats({ locale: "en-US", timeZone: "Asia/Kolkata", hourCycle: "h23", firstDay: 7, source: "window", at: "2026-12-21T16:00:00Z" });
+  assert.equal(tellFormats(f), true);
+  assert.equal(dayClock(NOW - 10 * H, NOW), "Mon 11:30");
+  assert.equal(dateClock(NOW - 10 * H), "Dec 21, 2026, 11:30");
+  assert.equal(tellFormats(f), false, "the same again changes nothing");
+  tellFormats(windowFormats({ locale: "en-GB", timeZone: "Europe/London", hourCycle: "h12", source: "stale" }));
+  assert.match(dayClock(NOW, NOW), /^Mon,? 4:00 pm$/i);
+  for (const v of [undefined, {}, { ...f, source: "host" }, { locale: "en", timeZone: "No/Where", source: "window" }, { locale: "!", timeZone: "UTC", source: "window" }]) assert.equal(windowFormats(v), undefined);
+});
+
+test("numbers and dollars are written as the locale does", () => {
+  const says = (locale: string): string[] => {
+    useFormats({ locale, timeZone: "UTC" });
+    return [number(12345.67, 1), number(1234), dollars(1234.4), dollars(0.5, 2)].map((s) => s.replaceAll("\u00a0", " "));
+  };
+  assert.deepEqual(says("en-US"), ["12,345.7", "1,234", "$1,234", "$0.50"]);
+  assert.deepEqual(says("de-DE"), ["12.345,7", "1.234", "1.234 $", "0,50 $"]);
 });
 
 test("the zone is named on request, and follows daylight saving", () => {
@@ -65,8 +85,6 @@ test("the instants in another host's text are said locally", () => {
 const ALLOWED: Readonly<Record<string, string>> = {
   "lib/formats.ts": "the owner",
   "lib/page.ts": "runs in the window, with the window's own zone and locale",
-  "ai-usage/tokens.ts": "a dollar amount",
-  "ai-usage/tokens-render.ts": "a count",
   "ai-usage/panel.ts": "the machine-readable datetime attribute",
   "journal/store.ts": "debt: the journal's pages and reports say this host's time as YYYY-MM-DD HH:MM",
   "ai-usage/probe.ts": "wire: ISO UTC, which localInstants says locally where it is shown",

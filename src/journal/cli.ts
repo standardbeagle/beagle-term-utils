@@ -193,6 +193,7 @@ export async function main(argv: readonly string[]): Promise<number> {
       if (o.json) {
         process.stdout.write(`${JSON.stringify({ project: j.project, dir: j.dir, turns: j.turns.slice(0, n) }, null, 2)}\n`);
       } else {
+        await (await import("../lib/viewer.ts")).learnFormats();
         for (const t of j.turns.slice(0, n)) process.stdout.write(`${t.id}  ${dateClock(t.at).padEnd(24)}  ${t.status.padEnd(9)}  ${t.title}\n`);
       }
       return 0;
