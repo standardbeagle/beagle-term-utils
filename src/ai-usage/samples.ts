@@ -26,7 +26,7 @@ export function samplesFile(env: NodeJS.ProcessEnv = process.env): string {
 /** The readings a model holds: each readable account's windows that have a percentage. */
 export function samplesOf(m: UsageModel): Sample[] {
   return m.accounts.flatMap((a) =>
-    a.error !== undefined
+    a.error !== undefined || a.away !== undefined
       ? []
       : a.windows.flatMap((w) =>
         w.usedPct === undefined
@@ -55,12 +55,15 @@ export function parseSamples(text: string): Sample[] {
   return out;
 }
 
-/** The bound: drop what is too old, thin what is past FULL_MS to one per account, window and hour, cap the count. */
+/** The bound: drop what is too old (never the newest reading of an account's window: an account signed out is still
+ * listed with it), thin what is past FULL_MS to one per account, window and hour, cap the count. */
 export function prune(samples: readonly Sample[], now: number): Sample[] {
-  const sorted = [...samples].filter((s) => now - s.at <= KEEP_MS && s.at <= now + 60_000).sort((a, b) => a.at - b.at);
+  const past = [...samples].filter((s) => s.at <= now + 60_000).sort((a, b) => a.at - b.at);
+  const newest = new Set(new Map(past.map((s) => [`${s.id}\u0000${s.window}`, s])).values());
+  const sorted = past.filter((s) => now - s.at <= KEEP_MS || newest.has(s));
   const seen = new Set<string>();
   const kept = sorted.filter((s) => {
-    if (now - s.at <= FULL_MS) return true;
+    if (now - s.at <= FULL_MS || newest.has(s)) return true;
     const key = `${s.id}\u0000${s.window}\u0000${String(Math.floor(s.at / 3_600_000))}`;
     if (seen.has(key)) return false;
     seen.add(key);

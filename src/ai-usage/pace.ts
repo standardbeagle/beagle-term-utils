@@ -21,9 +21,10 @@
 // (claudeTogether). The pace line of each account still decides which one a new session should use.
 
 import { type Burn } from "./burn.ts";
+import { NEARLY_EMPTY_PCT } from "./forecast.ts";
 import { type AccountUse, leftOf, type AccountView, type UsageModel } from "./model.ts";
 import type { Tool, UsageWindow } from "./probe.ts";
-import { BUDGET, paceFacts, pickState, rateWords, STATE_WORD, togetherLine, usedLine, whenLine } from "./words.ts";
+import { awayLine, BUDGET, paceFacts, pickState, rateWords, STATE_WORD, togetherLine, usedLine, whenLine } from "./words.ts";
 
 const H = 3_600_000;
 export const WEEK_MS = 168 * H;
@@ -75,6 +76,10 @@ export interface AccountPace {
   readonly use?: "now" | "idle";
   /** The account in use: the name of the one to go to after it. */
   readonly next?: string;
+  /** When `next` is worth going to, if not before then. */
+  readonly nextAt?: number;
+  /** `nextAt` is its 5 h limit freeing, not its week resetting. */
+  readonly nextFrees?: boolean;
   /** The paced window furthest ahead of its line (absent: state unknown). */
   readonly pace?: WindowPace;
   /** Every window with a reading, the short ones included: the pace is the week's, but any one of them stops the account. */
@@ -96,6 +101,8 @@ export interface PaceReport {
   readonly fallback?: string;
   /** No Claude account has room under its pace: routine work goes elsewhere (docs/pace.md). */
   readonly overPace: boolean;
+  /** The pick is not under its pace: it has far more room than the nearly empty one that is. */
+  readonly roomier?: boolean;
   /** The choice followed the user's own order (config claudeOrder), not the soonest reset. */
   readonly byOrder?: boolean;
   /** All Claude accounts as one budget, with how long they last; absent with too few readings. */
@@ -168,12 +175,16 @@ export function accountPace(a: AccountView, now: number): AccountPace | undefine
   if (share === undefined) return undefined;
   const windows = a.windows.flatMap((w) =>
     w.usedPct === undefined ? [] : [{ name: w.name, usedPct: w.usedPct, ...(w.resetsAt === undefined ? {} : { resetsAt: w.resetsAt }) }]);
-  const next = a.use?.next;
+  const from = a.use?.next === undefined ? a.use?.nextFrom : undefined;
+  const next = a.use?.next ?? from;
   const base = {
     id: a.id, tool: a.tool, label: a.label, hosts: a.hosts, windows,
     ...(a.use === undefined ? {} : { use: a.use.now ? "now" as const : "idle" as const }),
     ...(next === undefined ? {} : { next: next.label ?? "another account" }),
+    ...(from === undefined ? {} : { nextAt: from.at, ...(from.frees === true ? { nextFrees: true } : {}) }),
   };
+  // Signed in nowhere: what was last read is said (words.ts), and no pace is made of it.
+  if (a.away !== undefined) return { ...base, windows: [], state: "unknown", roomPct: 0, blocked: false, why: awayLine(a, now) };
   const blocked = a.windows.some((w) => leftOf(w) === 0);
   if (a.error !== undefined) return { ...base, state: "unknown", roomPct: 0, blocked, why: a.error };
   let worst: WindowPace | undefined;
@@ -214,6 +225,20 @@ export function claudeTogether(m: UsageModel, now: number): ClaudeTogether | und
   };
 }
 
+/** An account is passed over when it is nearly empty and another open one has this many points more left. */
+export const CLEARLY_MORE_PCT = 20;
+
+/** The accounts of `claude` a session could start on, in the same order, without the nearly empty ones that another has
+ * clearly more room than. */
+export function worthUsing(claude: readonly AccountPace[]): AccountPace[] {
+  const open = claude.filter((p) => p.pace !== undefined && !p.blocked && p.state !== "empty");
+  const least = Math.min(...open.map((p) => p.pace?.usedPct ?? 100));
+  return open.filter((p) => {
+    const used = p.pace?.usedPct ?? 100;
+    return used < NEARLY_EMPTY_PCT || used - least < CLEARLY_MORE_PCT;
+  });
+}
+
 /** The pace of every paced account, and the Claude account to use. `among` narrows the choice (the accounts a launcher on
  * one host can start), never the report. */
 export function paceReport(m: UsageModel, now: number, among?: ReadonlySet<string>): PaceReport {
@@ -223,16 +248,22 @@ export function paceReport(m: UsageModel, now: number, among?: ReadonlySet<strin
   const claudeAll = claudeTogether(m, now);
   const claude = accounts.filter((p) => p.tool === "claude" && (among === undefined || among.has(p.id)))
     .sort((a, b) => rank(a) - rank(b) || byReset(a, b));
-  const pick = claude.find(hasRoom);
-  const fallback = pick === undefined
-    ? claude.find((p) => p.pace !== undefined && !p.blocked && p.state !== "empty")
-    : undefined;
+  const worth = worthUsing(claude);
+  // With only nearly empty ones left to choose among, what is left soonest lost goes first, whatever the order.
+  if (worth.every((p) => (p.pace?.usedPct ?? 100) >= NEARLY_EMPTY_PCT)) worth.sort(byReset);
+  const under = worth.find(hasRoom);
+  // The only room under pace can be on a nearly empty account that was passed over: then the roomier one, over its
+  // line or not, is the one to use, and the accounts together are not over pace.
+  const roomier = under === undefined && claude.some(hasRoom) ? worth[0] : undefined;
+  const pick = under ?? roomier;
+  const fallback = pick === undefined ? worth[0] : undefined;
   return {
     at: now,
     accounts,
     ...(pick === undefined ? {} : { pick: pick.id }),
     ...(fallback === undefined ? {} : { fallback: fallback.id }),
     overPace: pick === undefined,
+    ...(roomier === undefined ? {} : { roomier: true }),
     ...(pick !== undefined && ranks.get(pick.id) !== undefined ? { byOrder: true } : {}),
     ...(claudeAll === undefined ? {} : { claude: claudeAll }),
   };
@@ -259,7 +290,7 @@ export function paceLine(p: AccountPace, now: number): string {
 export function paceText(r: PaceReport, name: (id: string) => string): string {
   const pick = r.accounts.find((p) => p.id === r.pick);
   const head = pick !== undefined
-    ? `use ${name(pick.id)} · ${[paceFacts(pick)].map((f) => [pickState(f), usedLine(f, true), whenLine(f, r.at)].filter((x) => x !== undefined && x !== "").join(" · "))[0] ?? ""} · ${r.byOrder === true ? "the first in your order" : "the soonest reset"} with room under its pace`
+    ? `use ${name(pick.id)} · ${[paceFacts(pick)].map((f) => [pickState(f), usedLine(f, true), whenLine(f, r.at)].filter((x) => x !== undefined && x !== "").join(" · "))[0] ?? ""} · ${r.roomier === true ? "far more room than the nearly empty one" : `${r.byOrder === true ? "the first in your order" : "the soonest reset"} with room under its pace`}`
     : `over pace: no Claude account has room${r.fallback === undefined ? "" : `; if one must start, ${name(r.fallback)}`}`;
   return [head, ...r.accounts.map((p) => `${p.tool} ${name(p.id)}: ${paceLine(p, r.at)}`), ...(r.claude === undefined ? [] : [togetherLine(r.claude, r.at)]), BUDGET].join("\n");
 }

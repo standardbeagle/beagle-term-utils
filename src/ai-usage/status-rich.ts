@@ -11,7 +11,7 @@ import { TOOL_NAME, type UsageModel } from "./model.ts";
 import { claudeTogether } from "./pace.ts";
 import { ICON, readingTone, segment, statusText, textWidth } from "./status-line.ts";
 import { otherParts, othersOf, placesText } from "./tooltip.ts";
-import { blockedWords, leadOf, LEGEND, ordered, type Reading, rateWords, shortName, togetherLine, usedLine, whenLine } from "./words.ts";
+import { blockedWords, leadOf, LEGEND, ordered, type Reading, rateWords, shortName, togetherLine, usedLine, whenLine, waitWords } from "./words.ts";
 import { NARROW, NORMAL, WIDE, type StatusRich, type StatusSegment, type StatusTooltipRow, type StatusTooltipSection } from "../lib/status.ts";
 
 export const MAX_SEGMENTS = 6;
@@ -62,7 +62,9 @@ export function statusRich(m: UsageModel, now: number, width: number): StatusRic
 
   const sections: StatusTooltipSection[] = [];
   if (lead !== undefined) sections.push({ heading: heading(lead, m.here), rows: rowsOf(lead, now) });
-  const otherRows = othersOf(m, now, lead).map(({ r, next }): StatusTooltipRow => {
+  const others = othersOf(m, now, lead);
+  const awayRows = others.filter(({ r }) => r.away !== undefined).map(({ r }): StatusTooltipRow => ({ label: otherParts(r, now).who, value: r.away ?? "" }));
+  const otherRows = others.filter(({ r }) => r.away === undefined).map(({ r, next }): StatusTooltipRow => {
     const { who, what } = otherParts(r, now, next);
     const tone = readingTone(r, now);
     return { label: who, value: what, ...(tone === undefined ? {} : { tone }), ...(r.usedPct === undefined ? {} : { meter: used(r.usedPct) }) };
@@ -70,8 +72,11 @@ export function statusRich(m: UsageModel, now: number, width: number): StatusRic
   const room = Math.min(MAX_ROWS_PER_SECTION, MAX_ROWS - (sections[0]?.rows?.length ?? 0));
   const shown = otherRows.length > room ? otherRows.slice(0, room - 1) : otherRows;
   if (shown.length > 0) sections.push({ heading: "Other accounts", rows: shown });
+  if (awayRows.length > 0) sections.push({ heading: "Not signed in", rows: awayRows.slice(0, MAX_ROWS_PER_SECTION) });
   const together = claudeTogether(m, now);
+  const wait = waitWords(m, now);
   const notes = [
+    ...(wait === undefined ? [] : [wait]),
     ...(together === undefined ? [] : [togetherLine(together, now)]),
     ...(otherRows.length > shown.length ? [`+${String(otherRows.length - shown.length)} more in the table`] : []),
     ...(m.hostErrors.length === 0 ? [] : [`Not read: ${m.hostErrors.map((e) => e.host).join(", ")}`]),

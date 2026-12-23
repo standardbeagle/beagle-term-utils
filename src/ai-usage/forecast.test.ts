@@ -42,9 +42,18 @@ test("a switch shows with the first point used on the new account, which gets th
 
 test("the next account: the soonest refill with room, or the user's order", () => {
   assert.equal(must(forecastClaude(switched(), switchedNow, NOW)).next, "claude:carol");
-  const f = must(forecastClaude(switched(), switchedNow, NOW, { order: ["Alice", "nobody"] }));
+  const roomy = [now("alice", 80, 100), now("bob", 2, 120), now("carol", 30, 60)];
+  const f = must(forecastClaude(switched(), roomy, NOW, { order: ["Alice", "nobody"] }));
   assert.equal(f.next, "claude:alice", "the start of a label is enough, in any case");
   assert.deepEqual(f.accounts.map((a) => a.id), ["claude:bob", "claude:alice", "claude:carol"]);
+});
+
+test("a nearly empty account is not the next one, whatever its place in the order", () => {
+  const f = must(forecastClaude(switched(), switchedNow, NOW, { order: ["Alice"] }));
+  assert.equal(f.next, "claude:carol", "alice has 4 % left");
+  const none = must(forecastClaude(switched(), [now("alice", 96, 100), now("bob", 2, 120), now("carol", 97, 60)], NOW));
+  assert.equal(none.next, undefined);
+  assert.deepEqual(none.nextFrom, { id: "claude:carol", at: NOW + 60 * H }, "the first of them to refill");
 });
 
 test("nobody used one in the last day: none is in use, none gets a time to empty", () => {

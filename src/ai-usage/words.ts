@@ -16,7 +16,8 @@
 // Pure: a model in, words out.
 
 import { roughly } from "./burn.ts";
-import { leftOf, TOOL_NAME, type AccountView, type UsageModel } from "./model.ts";
+import { bindingWindow, leftOf, TOOL_NAME, type AccountView, type UsageModel } from "./model.ts";
+import { paceReport } from "./pace.ts";
 import { accountPace, type AccountPace, type ClaudeTogether, type PaceState, utcClock } from "./pace.ts";
 
 /** The words for a pace state. */
@@ -52,6 +53,9 @@ export interface Facts {
   readonly use?: "now" | "idle";
   /** The account in use: the one to go to when it is empty. */
   readonly next?: string;
+  /** When that one is worth going to, if not before then. */
+  readonly nextAt?: number;
+  readonly nextFrees?: boolean;
   readonly resetsAt?: number;
   /** The rate the projection uses, percent an hour, and whether it is the period's average. */
   readonly ratePctPerHour?: number;
@@ -67,6 +71,8 @@ export interface Reading extends Facts {
   readonly blockedBy?: { readonly window: string; readonly resetsAt?: number };
   /** The account cannot be read. */
   readonly error?: string;
+  /** No host is signed in to it: all there is to say of it (awayLine). */
+  readonly away?: string;
 }
 
 /** The facts of a paced account's pace, in the reading's terms (for `ai-usage pace` and the alert, which have no view). */
@@ -83,12 +89,15 @@ export function paceFacts(p: AccountPace): Facts {
     ...(empties ? { emptyAt: w.dryAt } : {}),
     ...(empties && w.dryFrom !== undefined ? { emptyFrom: w.dryFrom, ...(w.dryTo === undefined ? {} : { emptyTo: w.dryTo }) } : {}),
     ...(p.next === undefined ? {} : { next: shortName(p.next) }),
+    ...(p.nextAt === undefined ? {} : { nextAt: p.nextAt }),
+    ...(p.nextFrees === true ? { nextFrees: true } : {}),
     resetsAt: w.resetsAt,
     ...(w.ratePctPerHour === undefined ? {} : { ratePctPerHour: w.ratePctPerHour, rateIsAverage: w.rateFrom === "period" }),
   };
 }
 
 export function readingOf(a: AccountView, now: number): Reading {
+  if (a.away !== undefined) return { account: a, away: awayLine(a, now), state: AWAY_WORD };
   if (a.error !== undefined) return { account: a, error: a.error };
   const full = a.windows.find((w) => leftOf(w) === 0);
   const p = accountPace(a, now);
@@ -120,6 +129,7 @@ export function readingOf(a: AccountView, now: number): Reading {
 /** How worrying a reading is, for ordering: the Claude account in use and those over pace (soonest empty first), then on, under, empty, unknown, unpaced. */
 function concern(r: Reading): [number, number] {
   const st = r.pace?.state;
+  if (r.away !== undefined) return [8, 0];
   if (r.error !== undefined) return [6, 0];
   if (st !== "empty" && r.use !== undefined) return r.use === "now" ? [0, r.emptyAt ?? Infinity] : [3, r.resetsAt ?? Infinity];
   if (st === "over") return [0, r.emptyAt ?? Infinity];
@@ -134,7 +144,7 @@ function concern(r: Reading): [number, number] {
 /** The account this host's terminals use, for the tool that matters most (Claude, then Codex, …), when it reads. */
 export function leadOf(m: UsageModel, now: number): Reading | undefined {
   const here = m.here;
-  const readable = m.accounts.filter((a) => a.error === undefined);
+  const readable = m.accounts.filter((a) => a.error === undefined && a.away === undefined);
   const mine = here === undefined ? [] : readable.filter((a) => a.hosts.includes(here));
   for (const tool of ["claude", "codex"] as const) {
     const a = mine.find((x) => x.tool === tool);
@@ -153,6 +163,44 @@ export function ordered(m: UsageModel, now: number, lead?: Reading): Reading[] {
   });
   if (lead === undefined) return rs;
   return [...rs.filter((r) => r.account.id === lead.account.id), ...rs.filter((r) => r.account.id !== lead.account.id)];
+}
+
+export const AWAY_WORD = "not signed in";
+
+/** utcClock names the day only, which says nothing for a reading a week old. */
+function clockOn(at: number, now: number): string {
+  return Math.abs(now - at) < 6 * 86_400_000 ? utcClock(at) : `${new Date(at).toISOString().slice(5, 16).replace("T", " ")}Z`;
+}
+
+/** All there is to say of an account no host is signed in to: "98% used, last read Tue 15:47Z, not signed in · resets
+ * Thu 02:00Z (in ~1d)". Past its reset the old number is said as old, and the new one is not guessed. */
+export function awayLine(a: AccountView, now: number): string {
+  const w = a.windows.find((x) => x.name === "week") ?? bindingWindow(a.windows);
+  const where = a.away?.unsure === true ? "not found on the hosts read" : AWAY_WORD;
+  const readAt = a.away?.readAt;
+  if (w?.usedPct === undefined || readAt === undefined) return `no usage recorded, ${where}`;
+  const reset = w.resetsAt === undefined ? undefined
+    : w.resetsAt > now ? `resets ${clockOn(w.resetsAt, now)} (${inRough(w.resetsAt, now)})`
+    : `should have reset ${clockOn(w.resetsAt, now)}; not read since`;
+  const window = w.name === "week" ? "" : ` (${w.name})`;
+  return [`${usedText(w.usedPct)}${window}, last read ${clockOn(readAt, now)}, ${where}`, reset].filter((x) => x !== undefined).join(" · ");
+}
+
+/** ", then bob", or ", then bob once it refills Tue 00:00Z" when no account is worth going to before that. */
+export function thenWords(r: Facts): string {
+  if (r.next === undefined) return "";
+  return `, then ${r.next}${r.nextAt === undefined ? "" : ` once it ${r.nextFrees === true ? "frees" : "resets"} ${utcClock(r.nextAt)}`}`;
+}
+
+/** With no account worth switching to now: which will be first, and when. */
+export function waitWords(m: UsageModel, now: number): string | undefined {
+  const from = m.claude?.nextFrom;
+  if (from === undefined) return undefined;
+  // The pick can name a nearly empty account that resets soon: then there is one to switch to.
+  const pick = paceReport(m, now).pick;
+  if (pick !== undefined && pick !== m.claude?.inUse) return undefined;
+  const label = m.claude?.accounts.find((a) => a.id === from.id)?.label;
+  return `no account worth switching to until ${label === undefined ? "another" : shortName(label)} ${from.frees === true ? "frees" : "resets"} ${utcClock(from.at)} (${inRough(from.at, now)})`;
 }
 
 /** "alice@example.com" as "alice": the short form a line has room for. */
@@ -278,7 +326,7 @@ export function whenLine(r: Facts, now: number): string {
   const reset = r.resetsAt === undefined ? undefined : `resets ${utcClock(r.resetsAt)}`;
   if (r.emptyAt !== undefined) {
     const later = r.resetsAt === undefined ? undefined : `resets ${inRough(r.resetsAt, now)}`;
-    if (r.emptyFrom !== undefined) return [`${emptyIn(r, now) ?? ""}${r.next === undefined ? "" : `, then ${r.next}`}`, later].filter((x) => x !== undefined).join(" · ");
+    if (r.emptyFrom !== undefined) return [`${emptyIn(r, now) ?? ""}${thenWords(r)}`, later].filter((x) => x !== undefined).join(" · ");
     return [`${emptyIn(r, now) ?? ""}, est. ${estimateClock(r.emptyAt).slice(1)}`, later].filter((x) => x !== undefined).join(" · ");
   }
   if (reset === undefined || r.resetsAt === undefined) return "";

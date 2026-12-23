@@ -1,5 +1,6 @@
-// The names of the Claude accounts seen, kept on disk: the readings (samples.ts) hold ids only, and an account signed
-// out of everywhere has no name to be read. Without it the user's order (config claudeOrder) cannot place that account.
+// The names of the accounts seen, kept on disk: the readings (samples.ts) hold ids only, and an account signed
+// out of everywhere has no name to be read. Without it that account is listed by its id (away.ts), and the user's order
+// (config claudeOrder) cannot place it.
 //
 //   ~/.local/state/fleet-views/ai-usage-names.json   (XDG_STATE_HOME respected)   { "<account id>": "<name>" }
 //
@@ -34,7 +35,8 @@ export function readNames(file: string = namesFile()): Map<string, string> {
 /** Add the names in `m` to the file and return all of them. Written only when something changed. Never throws: a full disk
  * only costs the record. */
 export function recordNames(m: UsageModel, file: string = namesFile()): Map<string, string> {
-  const seen = new Map(m.accounts.flatMap((a) => (a.tool === "claude" && a.label !== "" ? [[a.id, a.label] as const] : [])));
+  const named = m.accounts.filter((a) => a.away === undefined && (a.tool === "claude" ? a.label !== "" : a.tool !== "opencode" && a.label.includes("@")));
+  const seen = new Map(named.map((a) => [a.id, a.label]));
   let kept: Map<string, string>;
   try {
     kept = parseNames(readRecord(file));

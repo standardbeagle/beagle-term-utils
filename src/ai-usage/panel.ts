@@ -26,11 +26,11 @@ import { choose, filterBar, token } from "../lib/filter.ts";
 import { html, type Html, inTime } from "../lib/html.ts";
 import { type AccountView, leftOf, TOOL_ORDER, type UsageModel } from "./model.ts";
 import { HOLIDAY_RESET_DEADLINE, HOLIDAY_RESET_ENDS, NO_NOTES, type AccountNotes } from "./notes.ts";
-import { claudeTogether, paceReport, type PaceReport, utcClock } from "./pace.ts";
+import { worthUsing, claudeTogether, paceReport, type PaceReport, utcClock } from "./pace.ts";
 import type { Tool, UsageWindow } from "./probe.ts";
 import { hostsText } from "./render.ts";
 import { readingTone } from "./status-line.ts";
-import { emptyRough, readingOf, type Reading, shortName, STATE_WORD, togetherLasts, togetherUsed, USE_WORD } from "./words.ts";
+import { awayLine, thenWords, waitWords, emptyRough, readingOf, type Reading, shortName, STATE_WORD, togetherLasts, togetherUsed, USE_WORD } from "./words.ts";
 
 /** Anthropic's usage meter: warning from 75% used, critical from 90%, for a window that has no pace line. */
 const WARN_USED = 75;
@@ -209,7 +209,7 @@ function detailRow(a: AccountView, now: number, m: UsageModel, opts: PanelOption
   return html`<tr id="acct-${token(a.id)}" data-row ${filterValues(a)}>
 <th scope="row">${nameOf(a)}${a.plan === undefined ? "" : html` <span class="plan">${a.plan}</span>`}${picked ? html` <span class="tag pick">use now</span>` : ""}${inUseHere(a, m.here) ? html` <span class="tag">signed in here</span>` : ""}${extra === undefined ? "" : html`<div class="muted">${extra.name} ${extra.remaining}</div>`}</th>
 ${cell("State", state)}
-${cell("Runs out", r.emptyAt === undefined ? undefined : r.emptyFrom !== undefined ? html`<span class="${stateLevel(r, now)}">in ${emptyRough(r, now)}</span>${r.next === undefined ? "" : html` <span class="muted">· then ${r.next}</span>`}` : html`<span class="${stateLevel(r, now)}">~${localTime(roughly(r.emptyAt))}</span> <span class="muted">· ${inTime(roughly(r.emptyAt), now, "")}</span>`)}
+${cell("Runs out", r.emptyAt === undefined ? undefined : r.emptyFrom !== undefined ? html`<span class="${stateLevel(r, now)}">in ${emptyRough(r, now)}</span>${r.next === undefined ? "" : html` <span class="muted">· ${thenWords(r).slice(2)}</span>`}` : html`<span class="${stateLevel(r, now)}">~${localTime(roughly(r.emptyAt))}</span> <span class="muted">· ${inTime(roughly(r.emptyAt), now, "")}</span>`)}
 ${cell("Refills", refills)}
 ${cell("Goes unused", waste === undefined ? undefined : html`<span class="${waste.pct >= WASTE_PCT ? "info" : ""}">~${String(waste.pct)}%</span>`)}
 ${cell("Signed in", html`<details class="where"><summary>${String(machines)} host${machines === 1 ? "" : "s"}</summary><div>${hostsText(a.hosts)}</div></details>`)}
@@ -231,7 +231,9 @@ function useNow(m: UsageModel, now: number, opts: PanelOptions): Html {
   const p = paceReport(m, now);
   const id = p.pick ?? p.fallback;
   const a = m.accounts.find((x) => x.id === id);
+  const wait = waitWords(m, now);
   if (a === undefined) return html`<section class="use bad"><div class="use-h"><span class="eyebrow">Use now · Claude</span><b>No Claude account has room</b></div>
+${wait === undefined ? "" : html`<div class="use-w">${wait}</div>`}
 ${togetherWords(p, now)}</section>`;
   const r = readingOf(a, now);
   const cur = m.accounts.find((x) => x.tool === "claude" && x.error === undefined && inUseHere(x, m.here));
@@ -242,8 +244,8 @@ ${togetherWords(p, now)}</section>`;
   const lost = unusedAtRefill(r, now);
   // After it: the next by the same rule, room under its pace, then your order, then the soonest refill.
   const place = (x: AccountView): number => x.rank ?? Number.MAX_SAFE_INTEGER;
-  const nextAcct = p.accounts
-    .filter((x) => x.tool === "claude" && x.id !== a.id && x.roomPct > 0 && !x.blocked)
+  const nextAcct = worthUsing(p.accounts.filter((x) => x.tool === "claude" && x.id !== a.id))
+    .filter((x) => x.roomPct > 0)
     .flatMap((x) => m.accounts.filter((y) => y.id === x.id))
     .sort((x, y) => place(x) - place(y) || (readingOf(x, now).resetsAt ?? Infinity) - (readingOf(y, now).resetsAt ?? Infinity))[0];
   const onCur = cur === undefined || cur.id === a.id ? html`` : (() => {
@@ -271,7 +273,7 @@ function holidayResets(m: UsageModel, now: number, opts: PanelOptions): Html {
   if (now >= HOLIDAY_RESET_ENDS) return html``;
   const names = [...(opts.notes?.holidayReset ?? [])].filter(([, state]) => state === "unused").map(([label]) => {
     const a = m.accounts.find((x) => x.tool === "claude" && x.label === label);
-    return a === undefined ? html`<b>${shortName(label)}</b> <span class="muted">(not signed in on any host)</span>`
+    return a === undefined || a.away !== undefined ? html`<b>${shortName(label)}</b> <span class="muted">(not signed in on any host)</span>`
       : a.error !== undefined ? html`<b>${shortName(label)}</b>`
       : html`<a href="#acct-${token(a.id)}">${shortName(label)}</a>`;
   });
@@ -285,13 +287,13 @@ function headsUp(m: UsageModel, now: number, opts: PanelOptions): Html {
   const items: Heads[] = [];
   const wasted: { name: Html; pct: number; at: number }[] = [];
   for (const a of m.accounts) {
-    if (a.error !== undefined) continue;
+    if (a.error !== undefined || a.away !== undefined) continue;
     const r = readingOf(a, now);
     const name = html`<a href="#acct-${token(a.id)}">${a.tool === "claude" ? "" : `${PROVIDER[a.tool]} `}${shortName(a.label)}</a>`;
     if (r.emptyAt !== undefined) {
       const level = stateLevel(r, now);
       if (r.emptyFrom !== undefined) {
-        items.push({ level: level === "calm" ? "warn" : level, at: r.emptyAt, line: html`${name} runs out in ${emptyRough(r, now)} <span class="muted">est.</span>${r.next === undefined ? "" : html`, then <b>${r.next}</b>`}` });
+        items.push({ level: level === "calm" ? "warn" : level, at: r.emptyAt, line: html`${name} runs out in ${emptyRough(r, now)} <span class="muted">est.</span>${r.next === undefined ? "" : html`${thenWords(r)}`}` });
         continue;
       }
       items.push({ level: level === "calm" ? "warn" : level, at: r.emptyAt, line: html`${name} runs out ~${when(roughly(r.emptyAt), now)} <span class="muted">est.</span>${r.resetsAt === undefined ? "" : html`, before its refill ${localTime(r.resetsAt)}`}` });
@@ -350,12 +352,19 @@ ${filters}
 </details>`;
 }
 
+/** The accounts signed in nowhere, with what was last read of each. */
+function signedOut(m: UsageModel, now: number, opts: PanelOptions): Html {
+  const away = m.accounts.filter((a) => a.away !== undefined);
+  if (away.length === 0) return html``;
+  return html`<section class="away" data-key="away"><h2>Not signed in</h2>${away.map((a) => html`<div class="note" id="acct-${token(a.id)}" data-row ${filterValues(a)}>${nameOf(a)} <span class="muted">${awayLine(a, now)}</span> ${switchButton(a, opts, m.here)}</div>`)}</section>`;
+}
+
 /** The panel's contents. */
 export function renderPanel(m: UsageModel, now: number, opts: PanelOptions = {}): Html {
   const o: PanelOptions = { notes: NO_NOTES, ...opts };
   const p = m.accounts.some((a) => a.tool === "claude") ? paceReport(m, now) : undefined;
   const pick = p?.pick ?? p?.fallback;
-  const readable = m.accounts.filter((a) => a.error === undefined);
+  const readable = m.accounts.filter((a) => a.error === undefined && a.away === undefined);
   // The pick first, then the one in use here, then by refill, soonest first: the order the decision reads in.
   const refill = (a: AccountView): number => readingOf(a, now).resetsAt ?? Infinity;
   const rank = (a: AccountView): number => (a.id === pick ? 0 : inUseHere(a, m.here) ? 1 : 2);
@@ -368,6 +377,7 @@ ${headsUp(m, now, o)}
 ${chart(metered, m, now)}
 ${readable.length === 0 ? "" : html`<section class="details" data-key="details"><h2>Details <span class="muted">runs out and goes unused: estimates, at the current rate</span></h2>
 ${metered.length === 0 ? "" : html`<table><thead><tr><th scope="col">Account</th><th scope="col">State</th><th scope="col">Runs out</th><th scope="col">Refills</th><th scope="col">Goes unused</th><th scope="col">Signed in</th><td></td></tr></thead><tbody>${metered.map((a) => detailRow(a, now, m, o, a.id === pick))}</tbody></table>`}${balances(rest.filter((a) => isBalanceOnly(a, now)))}</section>`}
+${signedOut(m, now, o)}
 ${hostsAndProviders(m, o)}
 <footer>Each host's own sign-ins, read on that host at ${localTime(m.at)}. Times are your local time.</footer>
 </div>`;

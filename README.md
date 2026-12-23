@@ -231,8 +231,8 @@ from it ([docs/pace.md](docs/pace.md) says how, and how far off they are), so a 
 opened view shares the watcher's readings. It is bounded: 30 days, thinned
 to one reading per account, window and hour after 48 hours, and never more than 60,000 lines (about 3 MB for a month
 of 10 accounts read every 5 minutes). It holds no tokens or emails, only account ids.
-The names of the Claude accounts are in `ai-usage-names.json` beside it, so an account signed out of everywhere still has
-its place in your `claudeOrder` (at most 100 names).
+The names of the accounts are in `ai-usage-names.json` beside it, so an account signed out of everywhere is still
+listed by name, with its last reading, and keeps its place in your `claudeOrder` (at most 100 names).
 
 Every 15 minutes the Claude estimate is recorded too, in `ai-usage-estimates.jsonl` beside it, and what was read 1, 3
 and 6 hours later is filled in. `ai-usage score` (`--json`) prints how far off the estimates were, overall and in the

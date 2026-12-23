@@ -42,6 +42,8 @@ just left seems to run out, and the ones waiting get a time that means nothing. 
 - **In use** is the account whose week rose last. A switch therefore shows with the first point used on the new account,
   and that account gets the rate the work already had.
 - **The order** after it is yours (`claudeOrder` in the config file), else the soonest reset first among those with room.
+  A nearly empty account (90 % used or more) takes the work only when no other can, and is never named as next: then
+  the next is the first that will be worth it, `then bob once it resets Tue 00:00Z`.
 - **The range** is the same forecast at 1.5 times the rate and at the rate divided by 1.5. Where the slower rate lasts to
   the refill, only the early end is said (`~3h+ to empty`).
 - **A full 5 h limit** keeps an account out until it frees: the work goes to another one, or waits.
@@ -97,7 +99,18 @@ an account exists and 1 when none does. That exit 1 is "the fleet is over pace".
 `--launch` prints the `CLAUDE_CONFIG_DIR` that starts that account on this host. Each per-account config dir under
 `~/.claude-accounts/<name>` is read as its own sign-in, so the launcher can find it.
 
-With `claudeOrder` set, it takes the first of those in your order instead of the soonest reset.
+With `claudeOrder` set, it takes the first of those in your order instead of the soonest reset. It passes over a nearly
+empty account (90 % used or more) when another open one has at least 20 points more left. When that leaves
+only accounts over their pace, it takes the roomier one and says so.
+
+## Accounts signed in nowhere
+
+An account seen before stays listed when no host is signed in to it, in every view and in `--json` (`away` on the
+account): what was last read, when, and when it resets, `98% used, last read Tue 15:47Z, not signed in · resets Thu
+02:00Z (in ~1d)`. After that reset it says `should have reset ...; not read since`, never 0 %. While a host cannot be
+read it says `not found on the hosts read` instead. It is never picked or alerted about. `src/ai-usage/away.ts` decides
+which these are: Claude and Codex accounts with their own id, and agy accounts with an address; an id made from a
+token changes with every sign-in, so those are not remembered.
 
 The alert works the same way, one notice per account per episode. It goes up when an account is projected to run dry an
 hour or more before its deadline, which is hours ahead of the low alert's 10%. The notice stays unchanged while the
@@ -121,7 +134,7 @@ what its budget **expects by now** is said once, for all Claude accounts togethe
 ```
 ✻ alice ▰▰▰▰▰▱ 86% used · ~3-6h to empty                         status item
 in use · 86% used · 3.3%/h now                                  tooltip status line
-~3-6h to empty, then bob · resets in ~5d                        tooltip detail line
+~3-6h to empty, then carol · resets in ~5d                       tooltip detail line
 ✻ Claude bob (use next) · 96% used (4% left) · resets in ~8h    the account `ai-usage pace` picks
 ✻ Claude dana · not in use · 40% used · resets in ~3d           one that waits
 ◎ Codex dev · under pace · 15% used · resets in ~5d             Codex, against its own line
