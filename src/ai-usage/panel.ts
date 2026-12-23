@@ -18,15 +18,16 @@
 // Graph and text never share a block: a fact is a bar in the chart or words in the table. The table folds into one
 // block per account where it is narrow, and every text may wrap, so nothing runs off the edge
 // at any width. Colour is state, never decoration: a state is always a dot and a word. Times are the reader's local
-// time (the page converts them; the server's fallback text is UTC). The words come from words.ts, shared with the
+// time (the page converts them; until it does they are in this host's). The words come from words.ts, shared with the
 // status item, its tooltip, `ai-usage pace` and the alerts.
 
 import { actionButton } from "../lib/actions.ts";
 import { choose, filterBar, token } from "../lib/filter.ts";
+import { dayClock, localInstants } from "../lib/formats.ts";
 import { html, type Html, inTime } from "../lib/html.ts";
 import { type AccountView, leftOf, TOOL_ORDER, type UsageModel } from "./model.ts";
-import { HOLIDAY_RESET_DEADLINE, HOLIDAY_RESET_ENDS, NO_NOTES, type AccountNotes } from "./notes.ts";
-import { worthUsing, claudeTogether, paceReport, type PaceReport, utcClock } from "./pace.ts";
+import { HOLIDAY_RESET_ENDS, NO_NOTES, type AccountNotes } from "./notes.ts";
+import { worthUsing, claudeTogether, paceReport, type PaceReport } from "./pace.ts";
 import type { Tool, UsageWindow } from "./probe.ts";
 import { hostsText } from "./render.ts";
 import { readingTone } from "./status-line.ts";
@@ -82,9 +83,19 @@ function meter(used: number, level: Level, expected?: number, small = false): Ht
   return html`<span class="meter ${level}${small ? " sm" : ""}" role="img" aria-label="${String(w)}% used${expected === undefined ? "" : `, ${String(Math.round(expected))}% expected by now`}"><i style="width:${String(w)}%"></i>${tick}</span>`;
 }
 
-/** A time in the reader's own time zone ("Fri 18:00"): the page converts it; UTC until it does. */
-function localTime(at: number): Html {
-  return html`<time data-local="${String(at)}" datetime="${new Date(at).toISOString()}">${utcClock(at)}</time>`;
+/** A time in the reader's own time zone ("Fri 18:00"): the page converts it; this host's until it does. */
+function localTime(at: number, now: number): Html {
+  return html`<time data-local="${String(at)}" datetime="${new Date(at).toISOString()}">${dayClock(at, now)}</time>`;
+}
+
+/** Words that name these instants (words.ts says each with dayClock), with the times made the reader's own. */
+function timed(words: string, ats: readonly (number | undefined)[], now: number): Html {
+  const [at, ...rest] = ats;
+  if (ats.length === 0) return html`${words}`;
+  if (at === undefined) return timed(words, rest, now);
+  const said = dayClock(at, now);
+  const i = words.indexOf(said);
+  return i < 0 ? timed(words, rest, now) : html`${timed(words.slice(0, i), rest, now)}${localTime(at, now)}${timed(words.slice(i + said.length), rest, now)}`;
 }
 
 /** An estimate's time, to the hour: a projection is not good to the minute. */
@@ -94,7 +105,7 @@ function roughly(at: number): number {
 
 /** "Fri 18:00 · in 3d 2h", the second half kept current by the page. */
 function when(at: number, now: number): Html {
-  return html`${localTime(at)} <span class="muted">· ${inTime(at, now, "")}</span>`;
+  return html`${localTime(at, now)} <span class="muted">· ${inTime(at, now, "")}</span>`;
 }
 
 /** What of the window will be left unused when it refills, at its measured rate. Only an estimate where there is
@@ -209,7 +220,7 @@ function detailRow(a: AccountView, now: number, m: UsageModel, opts: PanelOption
   return html`<tr id="acct-${token(a.id)}" data-row ${filterValues(a)}>
 <th scope="row">${nameOf(a)}${a.plan === undefined ? "" : html` <span class="plan">${a.plan}</span>`}${picked ? html` <span class="tag pick">use now</span>` : ""}${inUseHere(a, m.here) ? html` <span class="tag">signed in here</span>` : ""}${extra === undefined ? "" : html`<div class="muted">${extra.name} ${extra.remaining}</div>`}</th>
 ${cell("State", state)}
-${cell("Runs out", r.emptyAt === undefined ? undefined : r.emptyFrom !== undefined ? html`<span class="${stateLevel(r, now)}">in ${emptyRough(r, now)}</span>${r.next === undefined ? "" : html` <span class="muted">· ${thenWords(r).slice(2)}</span>`}` : html`<span class="${stateLevel(r, now)}">~${localTime(roughly(r.emptyAt))}</span> <span class="muted">· ${inTime(roughly(r.emptyAt), now, "")}</span>`)}
+${cell("Runs out", r.emptyAt === undefined ? undefined : r.emptyFrom !== undefined ? html`<span class="${stateLevel(r, now)}">in ${emptyRough(r, now)}</span>${r.next === undefined ? "" : html` <span class="muted">· ${timed(thenWords(r, now).slice(2), [r.nextAt], now)}</span>`}` : html`<span class="${stateLevel(r, now)}">~${localTime(roughly(r.emptyAt), now)}</span> <span class="muted">· ${inTime(roughly(r.emptyAt), now, "")}</span>`)}
 ${cell("Refills", refills)}
 ${cell("Goes unused", waste === undefined ? undefined : html`<span class="${waste.pct >= WASTE_PCT ? "info" : ""}">~${String(waste.pct)}%</span>`)}
 ${cell("Signed in", html`<details class="where"><summary>${String(machines)} host${machines === 1 ? "" : "s"}</summary><div>${hostsText(a.hosts)}</div></details>`)}
@@ -233,7 +244,7 @@ function useNow(m: UsageModel, now: number, opts: PanelOptions): Html {
   const a = m.accounts.find((x) => x.id === id);
   const wait = waitWords(m, now);
   if (a === undefined) return html`<section class="use bad"><div class="use-h"><span class="eyebrow">Use now · Claude</span><b>No Claude account has room</b></div>
-${wait === undefined ? "" : html`<div class="use-w">${wait}</div>`}
+${wait === undefined ? "" : html`<div class="use-w">${timed(wait, [m.claude?.nextFrom?.at], now)}</div>`}
 ${togetherWords(p, now)}</section>`;
   const r = readingOf(a, now);
   const cur = m.accounts.find((x) => x.tool === "claude" && x.error === undefined && inUseHere(x, m.here));
@@ -278,7 +289,7 @@ function holidayResets(m: UsageModel, now: number, opts: PanelOptions): Html {
       : html`<a href="#acct-${token(a.id)}">${shortName(label)}</a>`;
   });
   if (names.length === 0) return html``;
-  return html`<li data-l="info"><i></i><span>One-time holiday reset not yet used: ${names.map((n, i) => html`${i === 0 ? "" : ", "}${n}`)}; use by ${HOLIDAY_RESET_DEADLINE}, or it's lost</span></li>`;
+  return html`<li data-l="info"><i></i><span>One-time holiday reset not yet used: ${names.map((n, i) => html`${i === 0 ? "" : ", "}${n}`)}; use by ${localTime(HOLIDAY_RESET_ENDS - 60_000, now)}, or it's lost</span></li>`;
 }
 
 /** Running out, empty, going unused: the most urgent first, soonest first within each. One-time resets still unused
@@ -293,10 +304,10 @@ function headsUp(m: UsageModel, now: number, opts: PanelOptions): Html {
     if (r.emptyAt !== undefined) {
       const level = stateLevel(r, now);
       if (r.emptyFrom !== undefined) {
-        items.push({ level: level === "calm" ? "warn" : level, at: r.emptyAt, line: html`${name} runs out in ${emptyRough(r, now)} <span class="muted">est.</span>${r.next === undefined ? "" : html`${thenWords(r)}`}` });
+        items.push({ level: level === "calm" ? "warn" : level, at: r.emptyAt, line: html`${name} runs out in ${emptyRough(r, now)} <span class="muted">est.</span>${r.next === undefined ? "" : timed(thenWords(r, now), [r.nextAt], now)}` });
         continue;
       }
-      items.push({ level: level === "calm" ? "warn" : level, at: r.emptyAt, line: html`${name} runs out ~${when(roughly(r.emptyAt), now)} <span class="muted">est.</span>${r.resetsAt === undefined ? "" : html`, before its refill ${localTime(r.resetsAt)}`}` });
+      items.push({ level: level === "calm" ? "warn" : level, at: r.emptyAt, line: html`${name} runs out ~${when(roughly(r.emptyAt), now)} <span class="muted">est.</span>${r.resetsAt === undefined ? "" : html`, before its refill ${localTime(r.resetsAt, now)}`}` });
     } else if (r.state === STATE_WORD.empty) {
       items.push({ level: "bad", at: r.resetsAt ?? Infinity, line: html`${name} is empty${r.resetsAt === undefined ? "" : html` until ${when(r.resetsAt, now)}`}` });
     }
@@ -305,7 +316,7 @@ function headsUp(m: UsageModel, now: number, opts: PanelOptions): Html {
   }
   if (wasted.length > 0) {
     wasted.sort((x, y) => x.at - y.at);
-    items.push({ level: "info", at: wasted[0]?.at ?? Infinity, line: html`Goes unused at the current rate <span class="muted">est.</span><span class="waste">${wasted.map((w) => html`<span>${w.name}</span><b>~${String(w.pct)}%</b><span class="muted">at its refill ${localTime(w.at)}</span>`)}</span>` });
+    items.push({ level: "info", at: wasted[0]?.at ?? Infinity, line: html`Goes unused at the current rate <span class="muted">est.</span><span class="waste">${wasted.map((w) => html`<span>${w.name}</span><b>~${String(w.pct)}%</b><span class="muted">at its refill ${localTime(w.at, now)}</span>`)}</span>` });
   }
   const tail = holidayResets(m, now, opts);
   if (items.length === 0 && tail.value === "") return html``;
@@ -324,7 +335,7 @@ function balances(accounts: readonly AccountView[]): Html {
 }
 
 /** Collapsed at the bottom: hosts with re-read buttons, the accounts not read and why, and the filters. */
-function hostsAndProviders(m: UsageModel, opts: PanelOptions): Html {
+function hostsAndProviders(m: UsageModel, now: number, opts: PanelOptions): Html {
   const part = new Set(opts.partTime ?? []);
   const asleep = m.hosts.filter((h) => h.error !== undefined && part.has(h.host));
   const down = m.hosts.filter((h) => h.error !== undefined && !part.has(h.host));
@@ -347,7 +358,7 @@ function hostsAndProviders(m: UsageModel, opts: PanelOptions): Html {
 <div class="hosts">${chips}</div>
 ${down.map((h) => html`<div class="note bad"><b>${h.host}</b> ${h.error ?? ""}</div>`)}
 ${asleep.map((h) => html`<div class="note"><b>${h.host}</b> <span class="muted">asleep by design (runs part of the time); not an error</span></div>`)}
-${unread.map((a) => html`<div class="note"><b>${PROVIDER[a.tool]} ${shortName(a.label)}</b>${a.plan === undefined ? "" : html` <span class="muted">${a.plan}</span>`} <span class="muted">${a.error ?? ""}</span></div>`)}
+${unread.map((a) => html`<div class="note"><b>${PROVIDER[a.tool]} ${shortName(a.label)}</b>${a.plan === undefined ? "" : html` <span class="muted">${a.plan}</span>`} <span class="muted">${localInstants(a.error ?? "", now)}</span></div>`)}
 ${filters}
 </details>`;
 }
@@ -356,7 +367,7 @@ ${filters}
 function signedOut(m: UsageModel, now: number, opts: PanelOptions): Html {
   const away = m.accounts.filter((a) => a.away !== undefined);
   if (away.length === 0) return html``;
-  return html`<section class="away" data-key="away"><h2>Not signed in</h2>${away.map((a) => html`<div class="note" id="acct-${token(a.id)}" data-row ${filterValues(a)}>${nameOf(a)} <span class="muted">${awayLine(a, now)}</span> ${switchButton(a, opts, m.here)}</div>`)}</section>`;
+  return html`<section class="away" data-key="away"><h2>Not signed in</h2>${away.map((a) => html`<div class="note" id="acct-${token(a.id)}" data-row ${filterValues(a)}>${nameOf(a)} <span class="muted">${timed(awayLine(a, now), [a.away?.readAt, ...a.windows.map((w) => w.resetsAt)], now)}</span> ${switchButton(a, opts, m.here)}</div>`)}</section>`;
 }
 
 /** The panel's contents. */
@@ -378,8 +389,8 @@ ${chart(metered, m, now)}
 ${readable.length === 0 ? "" : html`<section class="details" data-key="details"><h2>Details <span class="muted">runs out and goes unused: estimates, at the current rate</span></h2>
 ${metered.length === 0 ? "" : html`<table><thead><tr><th scope="col">Account</th><th scope="col">State</th><th scope="col">Runs out</th><th scope="col">Refills</th><th scope="col">Goes unused</th><th scope="col">Signed in</th><td></td></tr></thead><tbody>${metered.map((a) => detailRow(a, now, m, o, a.id === pick))}</tbody></table>`}${balances(rest.filter((a) => isBalanceOnly(a, now)))}</section>`}
 ${signedOut(m, now, o)}
-${hostsAndProviders(m, o)}
-<footer>Each host's own sign-ins, read on that host at ${localTime(m.at)}. Times are your local time.</footer>
+${hostsAndProviders(m, now, o)}
+<footer>Each host's own sign-ins, read on that host at ${localTime(m.at, now)}. Times are your local time.</footer>
 </div>`;
 }
 

@@ -2,7 +2,8 @@ import { actionButton } from "../lib/actions.ts";
 import { choose, filterBar, toggle, token } from "../lib/filter.ts";
 import { ago, dot, html, type Html, pill, type Tone } from "../lib/html.ts";
 import { mdText } from "../lib/pin.ts";
-import { clock, duration } from "../lib/time.ts";
+import { clock } from "../lib/formats.ts";
+import { duration } from "../lib/time.ts";
 import type { Owner, QueueModel, Task, TaskState } from "./model.ts";
 
 const TONE: Record<TaskState, Tone> = { running: "ok", stalled: "bad", waiting: "warn", held: "info" };

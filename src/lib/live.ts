@@ -5,7 +5,8 @@
 // posts a second, so the panel is re-sent only when what it shows changed, when the user asked for a refresh, or as a
 // heartbeat: without one, a watcher killed outright (kill -9, a closed ssh) would leave a panel that looks live.
 
-import { clock, duration } from "./time.ts";
+import { clock } from "./formats.ts";
+import { duration } from "./time.ts";
 
 export type LiveMode = "snapshot" | "watch" | "stopped";
 

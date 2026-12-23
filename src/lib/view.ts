@@ -30,7 +30,7 @@ import {
   clearStatus, NORMAL, parseStatusWidth, plainLine, richStatusAvailable, setStatus, statusAvailable, type StatusItem, type StatusRich,
   type StatusTone, toneOf, worseTone,
 } from "./status.ts";
-import { clock } from "./time.ts";
+import { clock } from "./formats.ts";
 
 export interface ViewSpec<M> {
   /** The command's name, also the surface id. */

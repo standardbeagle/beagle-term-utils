@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Script } from "node:vm";
+import { useFormats } from "./formats.ts";
 import { ageText, changeKey, heartbeatMs, liveUntil, shouldPost, staleAfterMs, statusLine } from "./live.ts";
 import { pageHtml, pageScript } from "./page.ts";
 
+useFormats({ locale: "en-GB", timeZone: "UTC" });
 const NOW = 1_797_570_000_000;
 const base = { postedKey: "a", postedAt: NOW - 60_000, key: "a", now: NOW, intervalS: 15, asked: false, showingRefreshing: false };
 

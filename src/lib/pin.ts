@@ -2,7 +2,7 @@
 // pinned note (`beaglectl surface pin`), a markdown strip folded to one line that never scrolls away.
 
 import type { Liveness } from "./live.ts";
-import { clock } from "./time.ts";
+import { clock } from "./formats.ts";
 
 /** Text as markdown that shows literally: emails and task names may hold _ * [ ] and the like. */
 export function mdText(s: string): string {

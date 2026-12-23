@@ -6,7 +6,7 @@
 //   "44% expected by now"         where the budget (pace.ts) puts use at this moment
 //   ▰▰▰┃▰▰▱                       the bar: filled cells are what is used, ┃ is the expected mark; fill past it is over
 //   "over pace" / "on pace" / "under pace" / "empty" / "pace unknown"
-//   "empty in ~4h" / "empty ~Mon 20:15Z"   a projection at the rate named beside it ("3.3%/h now", "1.3%/h avg"),
+//   "empty in ~4h" / "empty ~Mon 20:15"   a projection at the rate named beside it ("3.3%/h now", "1.3%/h avg"),
 //                                          rounded to the quarter hour: an estimate, said as one
 //   "in use" / "not in use"       a Claude account's state once the readings tell (forecast.ts): Claude accounts are used
 //                                 one at a time, so only the one in use has a time to empty, "~3-6h to empty, then bob",
@@ -15,10 +15,11 @@
 //
 // Pure: a model in, words out.
 
+import { dayClock, localInstants } from "../lib/formats.ts";
 import { roughly } from "./burn.ts";
 import { bindingWindow, leftOf, TOOL_NAME, type AccountView, type UsageModel } from "./model.ts";
 import { paceReport } from "./pace.ts";
-import { accountPace, type AccountPace, type ClaudeTogether, type PaceState, utcClock } from "./pace.ts";
+import { accountPace, type AccountPace, type ClaudeTogether, type PaceState } from "./pace.ts";
 
 /** The words for a pace state. */
 export const STATE_WORD: Readonly<Record<PaceState, string>> = {
@@ -98,7 +99,7 @@ export function paceFacts(p: AccountPace): Facts {
 
 export function readingOf(a: AccountView, now: number): Reading {
   if (a.away !== undefined) return { account: a, away: awayLine(a, now), state: AWAY_WORD };
-  if (a.error !== undefined) return { account: a, error: a.error };
+  if (a.error !== undefined) return { account: a, error: localInstants(a.error, now) };
   const full = a.windows.find((w) => leftOf(w) === 0);
   const p = accountPace(a, now);
   if (p?.pace !== undefined) {
@@ -167,29 +168,24 @@ export function ordered(m: UsageModel, now: number, lead?: Reading): Reading[] {
 
 export const AWAY_WORD = "not signed in";
 
-/** utcClock names the day only, which says nothing for a reading a week old. */
-function clockOn(at: number, now: number): string {
-  return Math.abs(now - at) < 6 * 86_400_000 ? utcClock(at) : `${new Date(at).toISOString().slice(5, 16).replace("T", " ")}Z`;
-}
-
-/** All there is to say of an account no host is signed in to: "98% used, last read Tue 15:47Z, not signed in · resets
- * Thu 02:00Z (in ~1d)". Past its reset the old number is said as old, and the new one is not guessed. */
+/** All there is to say of an account no host is signed in to: "98% used, last read Tue 15:47, not signed in · resets
+ * Thu 02:00 (in ~1d)". Past its reset the old number is said as old, and the new one is not guessed. */
 export function awayLine(a: AccountView, now: number): string {
   const w = a.windows.find((x) => x.name === "week") ?? bindingWindow(a.windows);
   const where = a.away?.unsure === true ? "not found on the hosts read" : AWAY_WORD;
   const readAt = a.away?.readAt;
   if (w?.usedPct === undefined || readAt === undefined) return `no usage recorded, ${where}`;
   const reset = w.resetsAt === undefined ? undefined
-    : w.resetsAt > now ? `resets ${clockOn(w.resetsAt, now)} (${inRough(w.resetsAt, now)})`
-    : `should have reset ${clockOn(w.resetsAt, now)}; not read since`;
+    : w.resetsAt > now ? `resets ${dayClock(w.resetsAt, now)} (${inRough(w.resetsAt, now)})`
+    : `should have reset ${dayClock(w.resetsAt, now)}; not read since`;
   const window = w.name === "week" ? "" : ` (${w.name})`;
-  return [`${usedText(w.usedPct)}${window}, last read ${clockOn(readAt, now)}, ${where}`, reset].filter((x) => x !== undefined).join(" · ");
+  return [`${usedText(w.usedPct)}${window}, last read ${dayClock(readAt, now)}, ${where}`, reset].filter((x) => x !== undefined).join(" · ");
 }
 
-/** ", then bob", or ", then bob once it refills Tue 00:00Z" when no account is worth going to before that. */
-export function thenWords(r: Facts): string {
+/** ", then bob", or ", then bob once it refills Tue 00:00" when no account is worth going to before that. */
+export function thenWords(r: Facts, now: number): string {
   if (r.next === undefined) return "";
-  return `, then ${r.next}${r.nextAt === undefined ? "" : ` once it ${r.nextFrees === true ? "frees" : "resets"} ${utcClock(r.nextAt)}`}`;
+  return `, then ${r.next}${r.nextAt === undefined ? "" : ` once it ${r.nextFrees === true ? "frees" : "resets"} ${dayClock(r.nextAt, now)}`}`;
 }
 
 /** With no account worth switching to now: which will be first, and when. */
@@ -200,7 +196,7 @@ export function waitWords(m: UsageModel, now: number): string | undefined {
   const pick = paceReport(m, now).pick;
   if (pick !== undefined && pick !== m.claude?.inUse) return undefined;
   const label = m.claude?.accounts.find((a) => a.id === from.id)?.label;
-  return `no account worth switching to until ${label === undefined ? "another" : shortName(label)} ${from.frees === true ? "frees" : "resets"} ${utcClock(from.at)} (${inRough(from.at, now)})`;
+  return `no account worth switching to until ${label === undefined ? "another" : shortName(label)} ${from.frees === true ? "frees" : "resets"} ${dayClock(from.at, now)} (${inRough(from.at, now)})`;
 }
 
 /** "alice@example.com" as "alice": the short form a line has room for. */
@@ -311,9 +307,9 @@ export function togetherLine(t: ClaudeTogether, now: number): string {
 
 const QUARTER = 15 * 60_000;
 
-/** "~Mon 20:15Z": a projection, rounded to the quarter hour so it does not look exact. */
-export function estimateClock(at: number): string {
-  return `~${utcClock(Math.round(at / QUARTER) * QUARTER)}`;
+/** "~Mon 20:15": a projection, rounded to the quarter hour so it does not look exact. */
+export function estimateClock(at: number, now: number): string {
+  return `~${dayClock(Math.round(at / QUARTER) * QUARTER, now)}`;
 }
 
 /** "in ~8h" — how long until `at`. */
@@ -321,13 +317,13 @@ export function inRough(at: number, now: number): string {
   return `in ${roughly(Math.max(0, at - now))}`;
 }
 
-/** "~4h to empty, est. Mon 20:15Z · resets in ~5d"; with no projection "resets Tue 00:00Z (in ~8h)". */
+/** "~4h to empty, est. Mon 20:15 · resets in ~5d"; with no projection "resets Tue 00:00 (in ~8h)". */
 export function whenLine(r: Facts, now: number): string {
-  const reset = r.resetsAt === undefined ? undefined : `resets ${utcClock(r.resetsAt)}`;
+  const reset = r.resetsAt === undefined ? undefined : `resets ${dayClock(r.resetsAt, now)}`;
   if (r.emptyAt !== undefined) {
     const later = r.resetsAt === undefined ? undefined : `resets ${inRough(r.resetsAt, now)}`;
-    if (r.emptyFrom !== undefined) return [`${emptyIn(r, now) ?? ""}${thenWords(r)}`, later].filter((x) => x !== undefined).join(" · ");
-    return [`${emptyIn(r, now) ?? ""}, est. ${estimateClock(r.emptyAt).slice(1)}`, later].filter((x) => x !== undefined).join(" · ");
+    if (r.emptyFrom !== undefined) return [`${emptyIn(r, now) ?? ""}${thenWords(r, now)}`, later].filter((x) => x !== undefined).join(" · ");
+    return [`${emptyIn(r, now) ?? ""}, est. ${estimateClock(r.emptyAt, now).slice(1)}`, later].filter((x) => x !== undefined).join(" · ");
   }
   if (reset === undefined || r.resetsAt === undefined) return "";
   return `${reset} (${inRough(r.resetsAt, now)})`;

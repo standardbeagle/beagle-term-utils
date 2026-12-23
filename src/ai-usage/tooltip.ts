@@ -7,7 +7,7 @@
 //
 //   ✻ Claude alice · max 20x · hub (here), box1          the account this host uses, as a heading
 //   Over pace: 86% used, 44% expected by now             one status line
-//   Empty ~Mon 20:14Z (in ~4h), 5d before reset …        one detail line: when, and the rate
+//   Empty ~Mon 20:14 (in ~4h), 5d before reset …        one detail line: when, and the rate
 //
 //   Other accounts                                       then one line each, most worrying first
 //   ✻ bob: on pace · 96% used · lasts to reset Tue 00:00Z
@@ -16,8 +16,9 @@
 //
 // Every word comes from words.ts, the vocabulary the item, `ai-usage pace`, the alert and the table share.
 
+import { dayClockZone } from "../lib/formats.ts";
 import { TOOL_NAME, TOOL_ORDER, type UsageModel } from "./model.ts";
-import { claudeTogether, paceReport, utcClock } from "./pace.ts";
+import { claudeTogether, paceReport } from "./pace.ts";
 import { ICON, PROVIDER, textWidth } from "./status-line.ts";
 import { blockedWords, leadOf, LEGEND, ordered, pickState, type Reading, rateWords, roomText, shortName, togetherShort, usedLine, whenLine, whenShort } from "./words.ts";
 
@@ -103,7 +104,7 @@ export function statusTooltip(m: UsageModel, now: number, max: number = MAX_TITL
   const notRead = m.hostErrors.length === 0 ? "" : ` · ${m.hostErrors.map((e) => e.host).join(", ")} not read`;
   const together = claudeTogether(m, now);
   const more = (left: number): string => (left > 0 ? ` · +${String(left)} more in the table` : "");
-  const tail = (left: number): string[] => [...(together === undefined || together.count < 2 ? [] : [togetherShort(together, now)]), ...(paced ? [LEGEND] : []), `as of ${utcClock(m.at)}${notRead}${more(left)}`];
+  const tail = (left: number): string[] => [...(together === undefined || together.count < 2 ? [] : [togetherShort(together, now)]), ...(paced ? [LEGEND] : []), `as of ${dayClockZone(m.at, now)}${notRead}${more(left)}`];
   const head = lead === undefined ? ["No account read"] : leadBlock(lead, now, m.here);
   const others = rest.map(({ r, next }) => otherLine(r, now, next));
   const render = (n: number, k: number): string => {

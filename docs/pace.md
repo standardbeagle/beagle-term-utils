@@ -43,7 +43,7 @@ just left seems to run out, and the ones waiting get a time that means nothing. 
   and that account gets the rate the work already had.
 - **The order** after it is yours (`claudeOrder` in the config file), else the soonest reset first among those with room.
   A nearly empty account (90 % used or more) takes the work only when no other can, and is never named as next: then
-  the next is the first that will be worth it, `then bob once it resets Tue 00:00Z`.
+  the next is the first that will be worth it, `then bob once it resets Tue 00:00`.
 - **The range** is the same forecast at 1.5 times the rate and at the rate divided by 1.5. Where the slower rate lasts to
   the refill, only the early end is said (`~3h+ to empty`).
 - **A full 5 h limit** keeps an account out until it frees: the work goes to another one, or waits.
@@ -106,8 +106,8 @@ only accounts over their pace, it takes the roomier one and says so.
 ## Accounts signed in nowhere
 
 An account seen before stays listed when no host is signed in to it, in every view and in `--json` (`away` on the
-account): what was last read, when, and when it resets, `98% used, last read Tue 15:47Z, not signed in · resets Thu
-02:00Z (in ~1d)`. After that reset it says `should have reset ...; not read since`, never 0 %. While a host cannot be
+account): what was last read, when, and when it resets, `98% used, last read Tue 15:47, not signed in · resets Thu
+02:00 (in ~1d)`. After that reset it says `should have reset ...; not read since`, never 0 %. While a host cannot be
 read it says `not found on the hosts read` instead. It is never picked or alerted about. `src/ai-usage/away.ts` decides
 which these are: Claude and Codex accounts with their own id, and agy accounts with an address; an id made from a
 token changes with every sign-in, so those are not remembered.

@@ -58,6 +58,12 @@ the vendor's API list price (`PRICES` in `src/ai-usage/tokens-probe.ts`), a scal
 compare; a subscription does not bill it. A model without a price is counted and named as such. Codex sessions from before
 it recorded usage per call, and agy, which records none, are not covered.
 
+## Times
+
+Every time is shown in your own time zone and your own clock (12 or 24 hour). A panel uses the zone of the window it is
+shown in; text uses this host's (`TZ`, else the system's) and the locale `LC_ALL`, `LC_TIME` or `LANG` names, and says
+the zone once ("read Mon 1:55 PM CST"). `--json` keeps epoch milliseconds and ISO 8601 UTC.
+
 ## Config
 
 Nothing about your machines is in the code. Two files hold it, both optional:

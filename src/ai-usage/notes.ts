@@ -21,8 +21,6 @@ export interface AccountNotes {
 
 /** The first moment the 2026 holiday reset can no longer be used: it ends Thu 24 Dec, 11:59 pm Pacific. */
 export const HOLIDAY_RESET_ENDS = Date.parse("2026-12-25T00:00:00-08:00");
-/** The deadline in words, on Anthropic's clock and in US Central. */
-export const HOLIDAY_RESET_DEADLINE = "Thu 24 Dec, 11:59 pm Pacific (Fri 1:59 am Central)";
 
 export const NO_NOTES: AccountNotes = { holidayReset: new Map() };
 

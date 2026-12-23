@@ -13,8 +13,9 @@
 // An account this refresh could not read keeps whatever it had.
 
 import type { Alert, AlertReading } from "../lib/alerts.ts";
+import { dayClockZone } from "../lib/formats.ts";
 import { type AccountView, TOOL_NAME, type UsageModel } from "./model.ts";
-import { accountPace, type AccountPace, EARLY_BY_MS, paceReport, utcClock } from "./pace.ts";
+import { accountPace, type AccountPace, EARLY_BY_MS, paceReport } from "./pace.ts";
 import { hostsText } from "./render.ts";
 import { emptyIn, inRough, paceFacts, rateWords, shortName, usedLine, whenLine } from "./words.ts";
 
@@ -25,7 +26,7 @@ const PACE_KEY = "pace:";
 
 function where(a: AccountView, now: number): string {
   const reset = a.binding?.resetsAt;
-  return `${reset === undefined ? "" : `resets ${utcClock(reset)} (${inRough(reset, now)}) · `}on ${hostsText(a.hosts)}`;
+  return `${reset === undefined ? "" : `resets ${dayClockZone(reset, now)} (${inRough(reset, now)}) · `}on ${hostsText(a.hosts)}`;
 }
 
 /** Claude and Codex: their state is about their week, so the window needs no naming. */
@@ -86,7 +87,7 @@ export function runsDryEarly(p: AccountPace): boolean {
   return p.state === "over" && w !== undefined && dryAt !== undefined && w.drysEarly && w.deadline - dryAt >= EARLY_BY_MS;
 }
 
-/** "86% used, 44% expected by now · empty ~Mon 20:14Z (in ~4h), 5d before reset Sat 11:00Z · 3.3%/h · on box1, hub". */
+/** "86% used, 44% expected by now · empty ~Mon 20:14 (in ~4h), 5d before reset Sat 11:00 · 3.3%/h · on box1, hub". */
 function paceSummary(p: AccountPace, now: number): string {
   if (p.pace === undefined) return `on ${hostsText(p.hosts)}`;
   const f = paceFacts(p);

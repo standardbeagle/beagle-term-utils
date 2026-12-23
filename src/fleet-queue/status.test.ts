@@ -15,6 +15,7 @@ function start(fake: FakeBeaglectl, args: readonly string[]): { child: ChildProc
   const child = spawn(process.execPath, [MAIN, ...args], {
     env: {
       ...process.env,
+      LC_ALL: "en_GB.UTF-8",
       FLEET_VIEWS_BEAGLECTL: fake.bin,
       BEAGLE_PROCESS_TOKEN: "test-token",
       BEAGLE_PROCESS_ID: "test",
