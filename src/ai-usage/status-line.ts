@@ -16,7 +16,7 @@ import { NARROW, NORMAL, WIDE } from "../lib/status.ts";
 import type { StatusTone } from "../lib/status.ts";
 import type { UsageModel } from "./model.ts";
 import type { Tool } from "./probe.ts";
-import { emptyIn, leadOf, ordered, type Reading, shortName, STATE_WORD, usedBar, usedText } from "./words.ts";
+import { AWAY_WORD, emptyIn, leadOf, ordered, type Reading, shortName, STATE_WORD, usedBar, usedText } from "./words.ts";
 
 /** The provider's one word, for a line that has room for one (Claude is the default and goes unnamed in the item). */
 export const PROVIDER: Readonly<Record<Tool, string>> = { claude: "Claude", codex: "Codex", agy: "agy", opencode: "opencode" };
@@ -45,6 +45,7 @@ export function outlook(r: Reading, now: number): string | undefined {
 export function segment(r: Reading, now: number, withBar = true): string {
   const a = r.account;
   const name = ` ${a.tool === "claude" ? "" : `${PROVIDER[a.tool]} `}${shortName(a.label)}`;
+  if (r.away !== undefined) return `${ICON[a.tool]}${name} ${AWAY_WORD}`;
   if (r.usedPct === undefined) return `${ICON[a.tool]}${name} ${r.error === undefined ? "no usage reported" : "not read"}`;
   const says = outlook(r, now);
   const window = r.pace === undefined && r.window !== undefined ? ` (${r.window})` : "";
@@ -79,7 +80,7 @@ export function statusText(m: UsageModel, now: number, width: number): string {
   }
   if (width === NARROW) return fitted(lead, now, ITEM_CHARS, false);
   if (width === NORMAL) return fitted(lead, now, ITEM_CHARS, true);
-  const rest = ordered(m, now, lead).filter((r) => r.usedPct !== undefined).map((r) => segment(r, now));
+  const rest = ordered(m, now, lead).filter((r) => r.usedPct !== undefined || r.away !== undefined).map((r) => segment(r, now));
   const unread = m.hostErrors.length === 0 ? "" : `   (${String(m.hostErrors.length)} host${m.hostErrors.length === 1 ? "" : "s"} not read)`;
   if (width === WIDE) return rest.join("   ") + unread;
   let line = rest[0] ?? "";

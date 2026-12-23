@@ -42,7 +42,8 @@ function pacedAndReading(a: AccountView, now: number): boolean {
 export function lowAlerts(m: UsageModel, now: number, percent: number): AlertReading {
   const active: Alert[] = [];
   const byKey = new Map<string, AccountView>();
-  for (const a of m.accounts) {
+  // One signed out of everywhere is gone as far as an alert goes: its alert is withdrawn.
+  for (const a of m.accounts.filter((x) => x.away === undefined)) {
     byKey.set(`${KEY}${a.id}`, a);
     if (a.error !== undefined || a.leftPct === undefined || a.leftPct >= percent || pacedAndReading(a, now)) continue;
     const empty = a.leftPct <= 0;
@@ -94,7 +95,8 @@ function paceSummary(p: AccountPace, now: number): string {
 
 export function paceAlerts(m: UsageModel, now: number): AlertReading {
   const report = paceReport(m, now);
-  const byKey = new Map(report.accounts.map((p) => [`${PACE_KEY}${p.id}`, p]));
+  const away = new Set(m.accounts.filter((a) => a.away !== undefined).map((a) => a.id));
+  const byKey = new Map(report.accounts.filter((p) => !away.has(p.id)).map((p) => [`${PACE_KEY}${p.id}`, p]));
   const active: Alert[] = report.accounts.filter(runsDryEarly).map((p) => ({
     key: `${PACE_KEY}${p.id}`,
     sig: "over",

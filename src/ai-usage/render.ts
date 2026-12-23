@@ -8,7 +8,7 @@ import { readConfig } from "../lib/config.ts";
 import { onPath, SWITCH_COMMAND } from "./act.ts";
 import { readNotes } from "./notes.ts";
 import { renderPanel } from "./panel.ts";
-import { inRough, LEGEND, pickState, readingOf, type Reading, shortName, togetherLine, usedBar, usedLine, whenLine } from "./words.ts";
+import { AWAY_WORD, awayLine, inRough, LEGEND, pickState, readingOf, type Reading, shortName, togetherLine, usedBar, usedLine, waitWords, whenLine } from "./words.ts";
 
 export function toneOf(leftPct: number | undefined): Tone {
   if (leftPct === undefined) return "muted";
@@ -84,6 +84,8 @@ export function renderText(m: UsageModel, now: number): string {
   if (pick !== undefined) lines.push(`Claude · ${pick}`);
   const together = claudeTogether(m, now);
   if (together !== undefined) lines.push(togetherLine(together, now));
+  const wait = waitWords(m, now);
+  if (wait !== undefined) lines.push(`Claude · ${wait}`);
   for (const tool of TOOL_ORDER) {
     const accts = m.accounts.filter((a) => a.tool === tool);
     if (accts.length === 0) continue;
@@ -91,7 +93,11 @@ export function renderText(m: UsageModel, now: number): string {
     for (const a of accts) {
       const r = readingOf(a, now);
       const said = readingText(r, now);
-      lines.push(`  ${a.label}${a.plan === undefined ? "" : ` [${a.plan}]`} — ${hostsText(a.hosts)}`);
+      lines.push(`  ${a.label}${a.plan === undefined ? "" : ` [${a.plan}]`} — ${r.away === undefined ? hostsText(a.hosts) : AWAY_WORD}`);
+      if (r.away !== undefined) {
+        lines.push(`      ${r.away}`);
+        continue;
+      }
       if (a.error !== undefined) lines.push(`      ! ${a.error}`);
       else if (r.pace !== undefined && said !== "") lines.push(`      ${said}`);
       for (const w of a.windows) {
@@ -116,7 +122,8 @@ const LOW = 10;
 export function subText(m: UsageModel): string {
   const unread = m.accounts.filter((a) => a.error !== undefined).length;
   const read = m.hosts.filter((h) => h.error === undefined).length;
-  return `${String(m.accounts.length - unread)} accounts on ${String(read)} hosts${unread === 0 ? "" : ` · ${String(unread)} accounts not read`}`;
+  const away = m.accounts.filter((a) => a.away !== undefined).length;
+  return `${String(m.accounts.length - unread - away)} accounts on ${String(read)} hosts${away === 0 ? "" : ` · ${String(away)} ${AWAY_WORD}`}${unread === 0 ? "" : ` · ${String(unread)} accounts not read`}`;
 }
 
 /** Each tool's account on this host (else its best) in a few words, for the terminal's status line: "claude 53% used · codex 38% used". */
@@ -171,6 +178,8 @@ export function pinSummary(m: UsageModel, now: number): string {
     const shown = lead === best ? [one(lead, false)] : [one(lead, lead.leftPct !== undefined && lead.leftPct < LOW), one(best, false)];
     parts.push(`**${tool}** ${[...shown, ...low.map((a) => one(a, true))].join(" · ")}`);
   }
+  const away = m.accounts.filter((a) => a.away !== undefined);
+  if (away.length > 0) parts.push(`${AWAY_WORD}: ${away.map((a) => mdText(shortLabel(a.label))).join(", ")}`);
   if (m.hostErrors.length > 0) parts.push(`${String(m.hostErrors.length)} hosts not read`);
   return parts.length === 0 ? "no accounts read" : parts.join(" │ ");
 }
@@ -184,6 +193,7 @@ export function statusDetail(m: UsageModel, now: number): string[] {
     lines.push(`low: ${TOOL_NAME[a.tool]} ${a.label} ${a.binding === undefined ? "" : windowText(a.binding, now)}`.trimEnd());
   }
   if (low.length > 3) lines.push(`… and ${String(low.length - 3)} more low`);
+  for (const a of m.accounts.filter((x) => x.away !== undefined)) lines.push(`${TOOL_NAME[a.tool]} ${a.label}: ${awayLine(a, now)}`);
   if (m.hostErrors.length > 0) lines.push(`not read: ${m.hostErrors.map((e) => e.host).join(", ")}`);
   return lines.length === 0 ? ["no accounts read"] : lines;
 }

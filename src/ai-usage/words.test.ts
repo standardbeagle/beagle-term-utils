@@ -60,7 +60,7 @@ test("the tooltip: the lead as heading, status line, detail line; then one line 
   assert.equal(lead, [
     "✻ Claude alice · max 20x · hub (here), box1",
     "in use · 86% used · 3.3%/h now",
-    "~3-6h to empty, then bob · resets in ~5d",
+    "~3-6h to empty, then bob once it resets Tue 00:00Z · resets in ~5d",
   ].join("\n"));
   assert.deepEqual(others?.split("\n").slice(0, 4), [
     "Other accounts",
@@ -85,13 +85,13 @@ test("the tooltip counts what does not fit, by name of what it is", () => {
 test("one vocabulary: the pace text, the alert and the table say what the item and tooltip say", () => {
   const text = paceText(paceReport(m, NOW), (id) => id.split(":")[1] ?? id);
   assert.match(text, /^use bob · 96% used \(4% left\) · resets Tue 00:00Z \(in ~8h\) · the soonest reset with room under its pace$/m);
-  assert.match(text, /^claude alice: in use · 86% used · ~3-6h to empty, then bob · resets in ~5d · 3\.3%\/h now$/m);
+  assert.match(text, /^claude alice: in use · 86% used · ~3-6h to empty, then bob once it resets Tue 00:00Z · resets in ~5d · 3\.3%\/h now$/m);
   assert.match(text, /^claude carol: empty · 100% used · resets Fri 12:00Z/m);
   assert.match(text, /^expected by now: /m);
   const alerts = usageAlerts(m, NOW, 10).active;
   const pace = alerts.find((a) => a.key === "pace:claude:alice");
   assert.equal(pace?.title, "Claude alice: ~3-6h to empty");
-  assert.equal(pace.summary, "86% used · ~3-6h to empty, then bob · resets in ~5d · 3.3%/h now · on box1, hub");
+  assert.equal(pace.summary, "86% used · ~3-6h to empty, then bob once it resets Tue 00:00Z · resets in ~5d · 3.3%/h now · on box1, hub");
   const table = renderText(m, NOW);
   assert.match(table, /in use · 86% used · ~3-6h to empty, then bob/);
   assert.match(table, /^Claude · use bob · 96% used/m);

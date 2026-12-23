@@ -21,7 +21,7 @@ const H = 3_600_000;
 const WEEK = 168 * H;
 
 /** Which rule made an estimate: raise it with every change to what this file forecasts, so `ai-usage score` never mixes two. */
-export const FORECAST_RULE = 1;
+export const FORECAST_RULE = 2;
 
 /** How long the recent rate is taken to go on; after it the last day's average applies. */
 export const NEAR_MS = 6 * H;
@@ -38,6 +38,8 @@ const FORGET_MS = WEEK;
 /** A reset that moved by more than this is a new week, even if the percentage did not drop. */
 export const RESET_MOVED_MS = H;
 const UNRANKED = Number.MAX_SAFE_INTEGER;
+/** A week used this far is nearly empty: not worth switching to while any other account has less used. */
+export const NEARLY_EMPTY_PCT = 90;
 
 /** An estimated time and its range. */
 export interface Estimate {
@@ -69,8 +71,10 @@ export interface ClaudeForecast {
   readonly inUse?: string;
   /** When the work moved to it from another account; absent when no other one was used before it in the readings. */
   readonly switchedAt?: number;
-  /** The account to go to when that one is empty; absent when there is none with room. */
+  /** The account to go to when that one is empty; absent when every other one is full, blocked or nearly empty. */
   readonly next?: string;
+  /** With no `next`: the first other account that will be worth it, and when (its refill, or its 5 h limit freeing). */
+  readonly nextFrom?: { readonly id: string; readonly at: number };
   /** All accounts' use together, percent of one account an hour: over the next hours, and after them. */
   readonly nearPctPerHour: number;
   readonly laterPctPerHour: number;
@@ -208,10 +212,12 @@ function play(accounts: readonly PoolAccount[], inUse: string | undefined, now: 
       a.resetsAt += WEEK;
     }
     if (cur === undefined || !open(cur, t)) {
-      cur = st.filter((a) => open(a, t)).sort(byTurn)[0];
+      const opened = st.filter((a) => open(a, t)).sort(byTurn);
+      // A nearly empty account takes the work only when nothing else can.
+      cur = opened.find((a) => a.used < NEARLY_EMPTY_PCT) ?? opened[0];
       if (first !== undefined && (!moved || emptyAt === t)) {
         moved = true;
-        next = cur?.id;
+        next = cur !== undefined && cur.used < NEARLY_EMPTY_PCT ? cur.id : undefined;
       }
     }
     const nextReset = Math.min(...st.map((a) => a.resetsAt));
@@ -338,7 +344,10 @@ export function forecastClaude(samples: readonly Sample[], current: readonly Cur
     Number(b.id === inUse) - Number(a.id === inUse) || Number(a.usedPct >= 100) - Number(b.usedPct >= 100) || byTurn(a, b));
   const run = (scale: number): Run => play(accounts, inUse, now, near, later, scale);
   const [fast, mid, slow] = [run(SPREAD), run(1), run(1 / SPREAD)];
-  const next = mid.moved ? mid.next : accounts.find((a) => a.id !== inUse && a.usedPct < 100 && a.blockedUntil === undefined)?.id;
+  const next = mid.moved ? mid.next : accounts.find((a) => a.id !== inUse && a.usedPct < NEARLY_EMPTY_PCT && a.blockedUntil === undefined)?.id;
+  const goodAt = (a: PoolAccount): number => (a.usedPct >= NEARLY_EMPTY_PCT ? a.resetsAt : a.blockedUntil ?? now);
+  const nextFrom = next !== undefined ? undefined
+    : accounts.filter((a) => a.id !== inUse && goodAt(a) > now).map((a) => ({ id: a.id, at: goodAt(a) })).sort((a, b) => a.at - b.at)[0];
   const emptyAt = mid.emptyAt === undefined ? undefined
     : { at: mid.emptyAt, from: fast.emptyAt ?? mid.emptyAt, ...(slow.emptyAt === undefined ? {} : { to: slow.emptyAt }) };
   // The three runs are about the same time only where the same refill ends it.
@@ -365,6 +374,7 @@ export function forecastClaude(samples: readonly Sample[], current: readonly Cur
     ...(inUse === undefined ? {} : { inUse }),
     ...(switchedAt === undefined ? {} : { switchedAt }),
     ...(next === undefined ? {} : { next }),
+    ...(nextFrom === undefined ? {} : { nextFrom }),
     nearPctPerHour: near,
     laterPctPerHour: later,
     ...(emptyAt === undefined ? {} : { emptyAt }),

@@ -36,7 +36,7 @@ test("heads up: running out before the refill, empty, going to waste soon, a one
   const html = renderPanel(fleet(), NOW, { notes }).value;
   const heads = html.slice(html.indexOf('<section class="heads"'), html.indexOf("</section>", html.indexOf('<section class="heads"')));
   const lines = [...heads.matchAll(/<li data-l="(\w+)">(.*?)<\/li>/gs)].map((m) => `${m[1] ?? ""}: ${(m[2] ?? "").replace(/<[^>]+>/g, "")}`);
-  assert.match(lines[0] ?? "", /^bad: alice runs out in ~3-6h est., then bob$/, "the most urgent first: alice is empty in 4h, as the item's red dot says");
+  assert.match(lines[0] ?? "", /^bad: alice runs out in ~3-6h est., then bob once it resets Tue 00:00Z$/, "the most urgent first: alice is empty in 4h, as the item's red dot says");
   assert.match(lines[1] ?? "", /^bad: carol is empty until /);
   assert.ok(lines.some((l) => l.startsWith("info: Goes unused at the current rate est.agy dev~100%at its refill ")), lines.join("\n"));
   assert.match(lines.at(-1) ?? "", /^info: One-time holiday reset not yet used: bob; use by Thu 24 Dec, 11:59 pm Pacific \(Fri 1:59 am Central\), or it's lost$/, "one closing line; a used reset is not listed");
@@ -95,7 +95,7 @@ test("graph and text apart: the bars are all in the chart, the words all in the 
   assert.equal(chart.match(/class="grp all"/g)?.length, 1, "and one row for all Claude accounts together");
   assert.doesNotMatch(chart, /<time|data-in=|class="state/, "no times and no states among the bars");
   assert.match(chart, /<span class="wn">week<\/span><span class="meter bad"[^>]*>.*?<\/span><b class="wv">86%<\/b><span class="wn">5h<\/span>/s, "the window that binds first, then the others");
-  assert.match(details, /in use<\/span><\/td>\n<td data-h="Runs out"><span class="bad">in ~3-6h<\/span> <span class="muted">· then bob<\/span>/);
+  assert.match(details, /in use<\/span><\/td>\n<td data-h="Runs out"><span class="bad">in ~3-6h<\/span> <span class="muted">· then bob once it resets Tue 00:00Z<\/span>/);
   assert.match(details, /under pace<\/span><div class="muted">pace: 25% by now<\/div>/, "Codex keeps its pace");
   assert.match(details, /<div class="muted">5h: <span data-in=/, "the other windows' refills are words too");
   assert.match(html, /<b class="tick" style="left:25%" title="pace: 25% by now"><\/b>/);

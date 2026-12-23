@@ -68,6 +68,7 @@ export function otherParts(r: Reading, now: number, next = false): { who: string
   const a = r.account;
   const who = `${ICON[a.tool]} ${PROVIDER[a.tool]} ${shortName(a.label)}${next ? " (use next)" : ""}`;
   if (r.error !== undefined) return { who, what: "not read" };
+  if (r.away !== undefined) return { who, what: r.away };
   if (r.usedPct === undefined) return { who, what: "no usage reported" };
   const window = r.pace === undefined && r.window !== undefined ? ` (${r.window})` : "";
   const room = next ? roomText(r.usedPct) : "";
@@ -92,7 +93,10 @@ export function othersOf(m: UsageModel, now: number, lead: Reading | undefined):
 
 export function statusTooltip(m: UsageModel, now: number, max: number = MAX_TITLE): string {
   const lead = leadOf(m, now);
-  const rest = othersOf(m, now, lead);
+  const others0 = othersOf(m, now, lead);
+  const rest = others0.filter(({ r }) => r.away === undefined);
+  // The accounts signed in nowhere are not among the rows cut to fit: they are what is otherwise missed.
+  const away = others0.filter(({ r }) => r.away !== undefined).map(({ r }) => otherLine(r, now));
   const paced = (lead?.pace !== undefined ? 1 : 0) + rest.filter(({ r }) => r.pace !== undefined && r.usedPct !== undefined).length > 0;
   const notRead = m.hostErrors.length === 0 ? "" : ` · ${m.hostErrors.map((e) => e.host).join(", ")} not read`;
   const together = claudeTogether(m, now);
@@ -104,6 +108,7 @@ export function statusTooltip(m: UsageModel, now: number, max: number = MAX_TITL
     const shown = others.slice(0, n);
     const blocks = [head.flatMap((l) => wrap(l)).join("\n")];
     if (shown.length > 0) blocks.push(["Other accounts", ...shown.flatMap((l) => wrap(l))].join("\n"));
+    if (away.length > 0) blocks.push(away.flatMap((l) => wrap(l)).join("\n"));
     const t = tail(others.length - n);
     if (t.length > 0) blocks.push(t.flatMap((l) => wrap(l)).join("\n"));
     return blocks.join("\n\n");
