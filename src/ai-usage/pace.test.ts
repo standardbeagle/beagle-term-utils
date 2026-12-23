@@ -153,7 +153,7 @@ test("the pace alert: raised once hours ahead, held while over its line, 'back o
   assert.ok(op?.op === "raise");
   assert.deepEqual([op.alert.key, op.alert.sig, op.alert.severity], ["pace:claude:main", "over", "warning"]);
   assert.equal(op.alert.title, "Claude main: ~4-9h to empty");
-  assert.equal(op.alert.summary, "80% used · ~4-9h to empty, then second once it resets Tue 00:00 · resets in ~5d · 3.4%/h now · on hub");
+  assert.equal(op.alert.summary, "80% used · ~4-9h to empty, then second once it resets Tue 00:00 · resets in ~5d · 3.4%/h now · on hub · times in UTC");
   assert.ok(op.alert.title.length <= 80, "a notice title people read at a glance");
   assert.deepEqual(refresh(today(3.6)), [], "the same episode at another rate: not posted again");
   // Idle now (no recent use) but still over its line: the notice stands as it is.

@@ -44,7 +44,7 @@ test("--status sets one status item per refresh, and clears it when stopped", as
     const set = fake.calls().find((c) => c.startsWith("status set fleet-queue ")) ?? "";
     // The pinned line as plain text; a few lines of detail (newlines logged as \n) ending in what a click does.
     assert.match(set, new RegExp(
-      "^status set fleet-queue fleet 1 running · 1 waiting · oldest wait \\d+s · \\d\\d:\\d\\d "
+      "^status set fleet-queue fleet 1 running · 1 waiting · oldest wait \\d+s · \\d\\d:\\d\\d \\S+ "
       + "--title 1 running · 1 waiting · oldest wait \\d+s \\(lint\\)\\\\nmachines: runner3 1▶ 1⏸\\\\nclick: open fleet-queue "
       + "--tone ok --click fleet-queue --open$",
     ));

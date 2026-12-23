@@ -50,10 +50,10 @@ test("the page is fixed per view and its script parses", () => {
 test("the pinned line says how live it is, and markdown in names shows literally", async () => {
   const { mdText, pinLine } = await import("./pin.ts");
   const live = { mode: "watch" as const, checkedAt: NOW, changedAt: NOW };
-  assert.match(pinLine("x", live, NOW), /^x · \d\d:\d\d$/);
+  assert.match(pinLine("x", live, NOW), /^x · \d\d:\d\d \S+$/);
   assert.match(pinLine("x", { ...live, refreshing: true }, NOW), /^↻ x · /);
-  assert.match(pinLine("x", { ...live, mode: "stopped", stoppedAt: NOW }, NOW), /^■ stopped \d\d:\d\d · x$/);
-  assert.match(pinLine("x", { ...live, mode: "snapshot" }, NOW), /^x · snapshot \d\d:\d\d$/);
+  assert.match(pinLine("x", { ...live, mode: "stopped", stoppedAt: NOW }, NOW), /^■ stopped \d\d:\d\d \S+ · x$/);
+  assert.match(pinLine("x", { ...live, mode: "snapshot" }, NOW), /^x · snapshot \d\d:\d\d \S+$/);
   assert.equal(mdText("a_b*[c]"), "a\\_b\\*\\[c\\]");
 });
 

@@ -93,7 +93,7 @@ test("one vocabulary: the pace text, the alert and the table say what the item a
   const alerts = usageAlerts(m, NOW, 10).active;
   const pace = alerts.find((a) => a.key === "pace:claude:alice");
   assert.equal(pace?.title, "Claude alice: ~3-6h to empty");
-  assert.equal(pace.summary, "86% used · ~3-6h to empty, then bob once it resets Tue 00:00 · resets in ~5d · 3.3%/h now · on box1, hub");
+  assert.equal(pace.summary, "86% used · ~3-6h to empty, then bob once it resets Tue 00:00 · resets in ~5d · 3.3%/h now · on box1, hub · times in UTC");
   const table = renderText(m, NOW);
   assert.match(table, /in use · 86% used · ~3-6h to empty, then bob/);
   assert.match(table, /^Claude · use bob · 96% used/m);
