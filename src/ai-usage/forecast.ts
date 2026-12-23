@@ -74,7 +74,7 @@ export interface ClaudeForecast {
   /** The account to go to when that one is empty; absent when every other one is full, blocked or nearly empty. */
   readonly next?: string;
   /** With no `next`: the first other account that will be worth it, and when (its refill, or its 5 h limit freeing). */
-  readonly nextFrom?: { readonly id: string; readonly at: number };
+  readonly nextFrom?: { readonly id: string; readonly at: number; readonly frees?: boolean };
   /** All accounts' use together, percent of one account an hour: over the next hours, and after them. */
   readonly nearPctPerHour: number;
   readonly laterPctPerHour: number;
@@ -347,7 +347,7 @@ export function forecastClaude(samples: readonly Sample[], current: readonly Cur
   const next = mid.moved ? mid.next : accounts.find((a) => a.id !== inUse && a.usedPct < NEARLY_EMPTY_PCT && a.blockedUntil === undefined)?.id;
   const goodAt = (a: PoolAccount): number => (a.usedPct >= NEARLY_EMPTY_PCT ? a.resetsAt : a.blockedUntil ?? now);
   const nextFrom = next !== undefined ? undefined
-    : accounts.filter((a) => a.id !== inUse && goodAt(a) > now).map((a) => ({ id: a.id, at: goodAt(a) })).sort((a, b) => a.at - b.at)[0];
+    : accounts.filter((a) => a.id !== inUse && goodAt(a) > now).map((a) => ({ id: a.id, at: goodAt(a), ...(a.usedPct < NEARLY_EMPTY_PCT ? { frees: true } : {}) })).sort((a, b) => a.at - b.at)[0];
   const emptyAt = mid.emptyAt === undefined ? undefined
     : { at: mid.emptyAt, from: fast.emptyAt ?? mid.emptyAt, ...(slow.emptyAt === undefined ? {} : { to: slow.emptyAt }) };
   // The three runs are about the same time only where the same refill ends it.

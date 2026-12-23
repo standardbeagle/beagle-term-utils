@@ -10,7 +10,7 @@ import { recordNames } from "./names.ts";
 import { paceReport } from "./pace.ts";
 import { renderPanel } from "./panel.ts";
 import { renderText, statusDetail } from "./render.ts";
-import { samplesOf } from "./samples.ts";
+import { prune, samplesOf } from "./samples.ts";
 import { statusRich } from "./status-rich.ts";
 import { statusText } from "./status-line.ts";
 import { statusTooltip } from "./tooltip.ts";
@@ -59,8 +59,9 @@ test("every view says a signed-out account's last reading, when it was read and 
   };
   for (const [name, text] of Object.entries(views)) {
     assert.match(text, GONE_LINE, name);
-    assert.match(text, /frank/, name);
-    assert.match(text, /no usage recorded/, name);
+    // The tooltip says the two read last and counts the rest.
+    assert.match(text, name === "tooltip" ? /\+2 more not signed in/ : /frank/, name);
+    if (name !== "tooltip") assert.match(text, /no usage recorded/, name);
   }
   assert.match(statusText(m, NOW, 200), /erin not signed in/);
 });
@@ -85,4 +86,37 @@ test("a signed-out account is never picked, paced or alerted about", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("the only room under pace is on a nearly empty account: the roomier one is used, and nothing is said over pace", () => {
+  const m = buildModel([probe("hub", [
+    acct({ id: "claude:low", windows: [week(92, "2026-12-21T17:00:00Z")] }),
+    acct({ id: "claude:half", windows: [week(60, "2026-12-27T12:00:00Z")] }),
+  ])], NOW, "hub");
+  const report = paceReport(withBurn(m, [], NOW), NOW);
+  assert.equal(report.pick, "claude:half");
+  assert.equal(report.overPace, false);
+});
+
+test("two signed-out accounts of one login are both listed; a token's old id is not listed beside the new one", () => {
+  const ids = ["codex:11111111-0000-4000-8000-000000000002", "codex:33333333-0000-4000-8000-000000000004"];
+  const m = withBurn(buildModel([], NOW), [], NOW, { known: new Map(ids.map((id) => [id, "erin@example.com"])) });
+  assert.equal(m.accounts.length, 2);
+  const old = withBurn(buildModel([probe("hub", [acct({ id: "claude:0123456789ab", label: "erin@example.com" })])], NOW), [], NOW,
+    { known: new Map([["claude:ba9876543210", "erin@example.com"]]) });
+  assert.equal(old.accounts.length, 1);
+});
+
+test("the last reading of an account outlives the record's age limit", () => {
+  const old: Sample = { at: NOW - 90 * DAY, id: `claude:${GONE}`, window: "week", usedPct: 71 };
+  assert.deepEqual(prune([old], NOW), [old]);
+});
+
+test("many signed-out accounts do not push the tooltip past its bound", () => {
+  const known = new Map(Array.from({ length: 9 }, (_, i) => [`claude:${String(i)}0000000-0000-4000-8000-000000000000`, `p${String(i)}@example.com`]));
+  const m = withBurn(buildModel([probe("hub", [acct({ id: "claude:dana", windows: [week(40, "2026-12-26T11:00:00Z")] })])], NOW, "hub"), [], NOW, { known });
+  const text = statusTooltip(m, NOW);
+  assert.ok(text.length <= 500, String(text.length));
+  assert.match(text, /\+7 more not signed in/);
+  assert.match(text, /as of /);
 });

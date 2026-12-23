@@ -14,6 +14,8 @@ export interface Away {
   readonly unsure?: true;
 }
 
+/** An id made from a token (probe.ts fingerprint): a new one with every sign-in. */
+const HASH = /:[0-9a-f]{12}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The tool of a remembered id, when the id lasts: an account's own id, never the hash of a token, which changes with
@@ -42,13 +44,19 @@ export function awayAccounts(
     const tool = toolOf(id, name);
     if (tool === undefined) continue;
     const label = name ?? (tool === "agy" ? id.slice(tool.length + 1) : id.slice(tool.length + 1, tool.length + 9));
-    if (present.some((a) => a.id === id || (a.tool === tool && a.label === label))) continue;
+    // One login can be two accounts (two workspaces): a shared name makes them one only where an id does not last.
+    const sameAs = (a: AccountView): boolean => a.tool === tool && a.label === label && (HASH.test(a.id) || HASH.test(id));
+    if (present.some((a) => a.id === id || sameAs(a))) continue;
     const read = [...(latest.get(id)?.values() ?? [])];
     const windows = read.map((s): UsageWindow => ({ name: s.window, usedPct: s.usedPct, ...(s.resetsAt === undefined ? {} : { resetsAt: s.resetsAt }) }));
     const away: Away = {
-      ...(read.length === 0 ? {} : { readAt: Math.max(...read.map((s) => s.at)) }),
+      // When the week, the window the views quote, was read.
+      ...(read.length === 0 ? {} : { readAt: read.find((s) => s.window === "week")?.at ?? Math.max(...read.map((s) => s.at)) }),
       ...(unsure ? { unsure: true as const } : {}),
     };
+    const twin = out.findIndex(sameAs);
+    if (twin >= 0 && (out[twin]?.away?.readAt ?? 0) >= (away.readAt ?? 0)) continue;
+    if (twin >= 0) out.splice(twin, 1);
     out.push({ id, tool, label, where: "", hosts: [], windows, away });
   }
   return out.sort((a, b) => a.label.localeCompare(b.label));

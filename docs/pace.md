@@ -100,7 +100,8 @@ an account exists and 1 when none does. That exit 1 is "the fleet is over pace".
 `~/.claude-accounts/<name>` is read as its own sign-in, so the launcher can find it.
 
 With `claudeOrder` set, it takes the first of those in your order instead of the soonest reset. It passes over a nearly
-empty account (90 % used or more) when another open one has at least 20 points more left.
+empty account (90 % used or more) when another open one has at least 20 points more left. When that leaves
+only accounts over their pace, it takes the roomier one and says so.
 
 ## Accounts signed in nowhere
 

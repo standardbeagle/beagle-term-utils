@@ -96,7 +96,9 @@ export function statusTooltip(m: UsageModel, now: number, max: number = MAX_TITL
   const others0 = othersOf(m, now, lead);
   const rest = others0.filter(({ r }) => r.away === undefined);
   // The accounts signed in nowhere are not among the rows cut to fit: they are what is otherwise missed.
-  const away = others0.filter(({ r }) => r.away !== undefined).map(({ r }) => otherLine(r, now));
+  // The last read first; at most two are said, the rest counted.
+  const away = others0.filter(({ r }) => r.away !== undefined)
+    .sort((a, b) => (b.r.account.away?.readAt ?? 0) - (a.r.account.away?.readAt ?? 0)).map(({ r }) => otherLine(r, now));
   const paced = (lead?.pace !== undefined ? 1 : 0) + rest.filter(({ r }) => r.pace !== undefined && r.usedPct !== undefined).length > 0;
   const notRead = m.hostErrors.length === 0 ? "" : ` · ${m.hostErrors.map((e) => e.host).join(", ")} not read`;
   const together = claudeTogether(m, now);
@@ -104,18 +106,25 @@ export function statusTooltip(m: UsageModel, now: number, max: number = MAX_TITL
   const tail = (left: number): string[] => [...(together === undefined || together.count < 2 ? [] : [togetherShort(together, now)]), ...(paced ? [LEGEND] : []), `as of ${utcClock(m.at)}${notRead}${more(left)}`];
   const head = lead === undefined ? ["No account read"] : leadBlock(lead, now, m.here);
   const others = rest.map(({ r, next }) => otherLine(r, now, next));
-  const render = (n: number): string => {
+  const render = (n: number, k: number): string => {
     const shown = others.slice(0, n);
     const blocks = [head.flatMap((l) => wrap(l)).join("\n")];
     if (shown.length > 0) blocks.push(["Other accounts", ...shown.flatMap((l) => wrap(l))].join("\n"));
-    if (away.length > 0) blocks.push(away.flatMap((l) => wrap(l)).join("\n"));
+    const said = away.slice(0, k);
+    if (away.length > k) said.push(`+${String(away.length - k)} more not signed in`);
+    if (said.length > 0) blocks.push(said.flatMap((l) => wrap(l)).join("\n"));
     const t = tail(others.length - n);
     if (t.length > 0) blocks.push(t.flatMap((l) => wrap(l)).join("\n"));
     return blocks.join("\n\n");
   };
+  const most = Math.min(away.length, 2);
   for (let n = others.length; n > 0; n--) {
-    const t = render(n);
+    const t = render(n, most);
     if (t.length <= max) return t;
   }
-  return render(0);
+  for (let k = most; k > 0; k--) {
+    const t = render(0, k);
+    if (t.length <= max) return t;
+  }
+  return render(0, 0);
 }

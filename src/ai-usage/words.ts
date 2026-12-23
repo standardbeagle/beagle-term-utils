@@ -17,6 +17,7 @@
 
 import { roughly } from "./burn.ts";
 import { bindingWindow, leftOf, TOOL_NAME, type AccountView, type UsageModel } from "./model.ts";
+import { paceReport } from "./pace.ts";
 import { accountPace, type AccountPace, type ClaudeTogether, type PaceState, utcClock } from "./pace.ts";
 
 /** The words for a pace state. */
@@ -54,6 +55,7 @@ export interface Facts {
   readonly next?: string;
   /** When that one is worth going to, if not before then. */
   readonly nextAt?: number;
+  readonly nextFrees?: boolean;
   readonly resetsAt?: number;
   /** The rate the projection uses, percent an hour, and whether it is the period's average. */
   readonly ratePctPerHour?: number;
@@ -88,6 +90,7 @@ export function paceFacts(p: AccountPace): Facts {
     ...(empties && w.dryFrom !== undefined ? { emptyFrom: w.dryFrom, ...(w.dryTo === undefined ? {} : { emptyTo: w.dryTo }) } : {}),
     ...(p.next === undefined ? {} : { next: shortName(p.next) }),
     ...(p.nextAt === undefined ? {} : { nextAt: p.nextAt }),
+    ...(p.nextFrees === true ? { nextFrees: true } : {}),
     resetsAt: w.resetsAt,
     ...(w.ratePctPerHour === undefined ? {} : { ratePctPerHour: w.ratePctPerHour, rateIsAverage: w.rateFrom === "period" }),
   };
@@ -186,15 +189,18 @@ export function awayLine(a: AccountView, now: number): string {
 /** ", then bob", or ", then bob once it refills Tue 00:00Z" when no account is worth going to before that. */
 export function thenWords(r: Facts): string {
   if (r.next === undefined) return "";
-  return `, then ${r.next}${r.nextAt === undefined ? "" : ` once it resets ${utcClock(r.nextAt)}`}`;
+  return `, then ${r.next}${r.nextAt === undefined ? "" : ` once it ${r.nextFrees === true ? "frees" : "resets"} ${utcClock(r.nextAt)}`}`;
 }
 
 /** With no account worth switching to now: which will be first, and when. */
 export function waitWords(m: UsageModel, now: number): string | undefined {
   const from = m.claude?.nextFrom;
   if (from === undefined) return undefined;
+  // The pick can name a nearly empty account that resets soon: then there is one to switch to.
+  const pick = paceReport(m, now).pick;
+  if (pick !== undefined && pick !== m.claude?.inUse) return undefined;
   const label = m.claude?.accounts.find((a) => a.id === from.id)?.label;
-  return `no account worth switching to until ${label === undefined ? "another" : shortName(label)} resets ${utcClock(from.at)} (${inRough(from.at, now)})`;
+  return `no account worth switching to until ${label === undefined ? "another" : shortName(label)} ${from.frees === true ? "frees" : "resets"} ${utcClock(from.at)} (${inRough(from.at, now)})`;
 }
 
 /** "alice@example.com" as "alice": the short form a line has room for. */

@@ -79,7 +79,7 @@ export function readingText(r: Reading, now: number): string {
 }
 
 export function renderText(m: UsageModel, now: number): string {
-  const lines = [`AI usage · read ${utcClock(m.at)} — ${String(m.accounts.length)} accounts on ${String(m.hostsProbed)} hosts`];
+  const lines = [`AI usage · read ${utcClock(m.at)} — ${String(m.accounts.filter((a) => a.away === undefined).length)} accounts on ${String(m.hostsProbed)} hosts`];
   const pick = pickText(m, now);
   if (pick !== undefined) lines.push(`Claude · ${pick}`);
   const together = claudeTogether(m, now);

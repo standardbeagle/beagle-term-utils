@@ -40,7 +40,7 @@ export interface AccountUse {
   /** In use: the account to go to after it, by id and name. */
   readonly next?: { readonly id: string; readonly label?: string };
   /** In use, with no account worth going to: the first that will be, and when (`at`). */
-  readonly nextFrom?: { readonly id: string; readonly label?: string; readonly at: number };
+  readonly nextFrom?: { readonly id: string; readonly label?: string; readonly at: number; readonly frees?: boolean };
   /** What will be left when it refills, by the forecast for all accounts. */
   readonly unusedPct?: number;
 }
@@ -185,7 +185,7 @@ function useOf(a: AccountView, f: ClaudeForecast): AccountUse | undefined {
     pctPerHour: f.nearPctPerHour,
     ...(f.emptyAt === undefined ? {} : { emptyAt: f.emptyAt }),
     ...(next === undefined ? {} : { next: { id: next.id, ...(next.label === undefined ? {} : { label: next.label }) } }),
-    ...(from === undefined || f.nextFrom === undefined ? {} : { nextFrom: { id: from.id, ...(from.label === undefined ? {} : { label: from.label }), at: f.nextFrom.at } }),
+    ...(from === undefined || f.nextFrom === undefined ? {} : { nextFrom: { id: from.id, ...(from.label === undefined ? {} : { label: from.label }), at: f.nextFrom.at, ...(f.nextFrom.frees === true ? { frees: true } : {}) } }),
     ...unused,
   };
 }
