@@ -10,7 +10,7 @@
 //   Empty ~Mon 20:14 (in ~4h), 5d before reset …        one detail line: when, and the rate
 //
 //   Other accounts                                       then one line each, most worrying first
-//   ✻ bob: on pace · 96% used · lasts to reset Tue 00:00Z
+//   ✻ bob: on pace · 96% used · lasts to reset Tue 00:00
 //   …
 //   Expected by now: Claude's week budgeted over 5 of its 7 days, Codex's over all 7.
 //

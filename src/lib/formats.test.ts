@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -48,6 +49,12 @@ test("the locale is read as POSIX says: LC_ALL, then LC_TIME, then LANG", () => 
   assert.equal(hostFormats({ LANG: "en_US.UTF-8", LC_TIME: "de_DE.UTF-8", LC_ALL: "fr_FR.UTF-8" }).locale, "fr-FR");
 });
 
+test("a zone node cannot name is UTC, not a crash", () => {
+  const r = spawnSync(process.execPath, ["-e", `import(${JSON.stringify(import.meta.dirname + "/formats.ts")}).then((f) => console.log(f.dayClockZone(${String(NOW)}, ${String(NOW)})))`],
+    { encoding: "utf8", env: { PATH: process.env["PATH"] ?? "", TZ: "", LC_ALL: "en_GB.UTF-8" } });
+  assert.equal(r.stdout.trim(), "Mon 16:00 UTC", r.stderr);
+});
+
 test("the instants in another host's text are said locally", () => {
   useFormats({ locale: "en-GB", timeZone: "Asia/Kolkata" });
   assert.equal(localInstants("access token expired 2026-12-21T14:00Z; usage unknown", NOW), "access token expired Mon 19:30; usage unknown");
@@ -61,6 +68,7 @@ const ALLOWED: Readonly<Record<string, string>> = {
   "ai-usage/tokens.ts": "a dollar amount",
   "ai-usage/tokens-render.ts": "a count",
   "ai-usage/panel.ts": "the machine-readable datetime attribute",
+  "journal/store.ts": "debt: the journal's pages and reports say this host's time as YYYY-MM-DD HH:MM",
   "ai-usage/probe.ts": "wire: ISO UTC, which localInstants says locally where it is shown",
 };
 
@@ -69,6 +77,6 @@ test("lint: no other file formats a date itself", () => {
   const found = readdirSync(root, { recursive: true, encoding: "utf8" })
     .map((f) => f.replaceAll("\\", "/"))
     .filter((f) => f.endsWith(".ts") && !/\.test(-util)?\.ts$/.test(f))
-    .filter((f) => /\.toLocale\w*String\(|\.toISOString\(|\.to(Date|Time|UTC)String\(|DateTimeFormat|RelativeTimeFormat/.test(readFileSync(join(root, f), "utf8")));
+    .filter((f) => /\.toLocale\w*String\(|\.toISOString\(|\.to(Date|Time|UTC)String\(|\.get(Hours|Minutes|Date|Month|Day)\(|DateTimeFormat|RelativeTimeFormat/.test(readFileSync(join(root, f), "utf8")));
   assert.deepEqual(found.sort(), Object.keys(ALLOWED).sort(), "say times through lib/formats.ts; drop an entry that no longer matches");
 });

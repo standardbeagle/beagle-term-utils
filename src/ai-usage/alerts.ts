@@ -13,7 +13,7 @@
 // An account this refresh could not read keeps whatever it had.
 
 import type { Alert, AlertReading } from "../lib/alerts.ts";
-import { dayClockZone } from "../lib/formats.ts";
+import { dayClockZone, timesIn } from "../lib/formats.ts";
 import { type AccountView, TOOL_NAME, type UsageModel } from "./model.ts";
 import { accountPace, type AccountPace, EARLY_BY_MS, paceReport } from "./pace.ts";
 import { hostsText } from "./render.ts";
@@ -91,7 +91,7 @@ export function runsDryEarly(p: AccountPace): boolean {
 function paceSummary(p: AccountPace, now: number): string {
   if (p.pace === undefined) return `on ${hostsText(p.hosts)}`;
   const f = paceFacts(p);
-  return [usedLine(f), whenLine(f, now), rateWords(f), `on ${hostsText(p.hosts)}`].filter((x) => x !== undefined && x !== "").join(" · ");
+  return [usedLine(f), whenLine(f, now), rateWords(f), `on ${hostsText(p.hosts)}`, timesIn(now)].filter((x) => x !== undefined && x !== "").join(" · ");
 }
 
 export function paceAlerts(m: UsageModel, now: number): AlertReading {

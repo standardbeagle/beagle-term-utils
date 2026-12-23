@@ -44,7 +44,7 @@ export function panelData(sub: string, body: Html, live: Liveness, flash?: Flash
   return { sub, body: body.value, live, ...(flash === undefined ? {} : { flash }), ...(pin === undefined ? {} : { pin }) };
 }
 
-// Plain JavaScript: it runs in the frame, not in node. duration() and clock() mirror lib/time.ts.
+// Plain JavaScript: it runs in the frame, not in node. duration() mirrors lib/time.ts, the times lib/formats.ts.
 const SCRIPT = String.raw`
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -64,11 +64,13 @@ const SCRIPT = String.raw`
   const inFull = (at) => new Date(at).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric", hour, minute: "2-digit", timeZoneName: "short" });
   // On hover: the date and zone in full. Set only when it changes, so an open tooltip is not redrawn each second.
   const hover = (el, at) => { const t = inFull(at); if (el.title !== t) el.title = t; };
+  // Six days or more away: with its date, so it cannot be read as this week's.
+  const dayOf = (d, now) => d.toLocaleDateString(undefined, Math.abs(d - now) >= 6 * 864e5 ? { weekday: "short", day: "numeric", month: "short" } : { weekday: "short" }).replace(",", "");
   const clock = (at, now) => {
     const d = new Date(at);
     const hm = hourMinute(d);
     if (new Date(now).toDateString() === d.toDateString()) return hm;
-    return d.toLocaleDateString(undefined, { weekday: "short" }) + " " + hm;
+    return dayOf(d, now) + " " + hm;
   };
   let data = null;
   // The user's view of the data: kept across refreshes because the page itself is never reloaded.
@@ -234,8 +236,7 @@ const SCRIPT = String.raw`
     for (const el of document.querySelectorAll("[data-local]")) {
       const at = Number(el.dataset.local);
       const d = new Date(at);
-      const far = Math.abs(at - Date.now()) >= 6 * 864e5;
-      el.textContent = d.toLocaleDateString(undefined, far ? { weekday: "short", day: "numeric", month: "short" } : { weekday: "short" }).replace(",", "") + " " + hourMinute(d);
+      el.textContent = dayOf(d, Date.now()) + " " + hourMinute(d);
       hover(el, at);
     }
     for (const el of document.querySelectorAll("[data-in]")) {

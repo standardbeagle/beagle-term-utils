@@ -20,7 +20,7 @@
 // of all Claude work and the time it runs empty, the ones waiting get none, and one budget line covers them together
 // (claudeTogether). The pace line of each account still decides which one a new session should use.
 
-import { localInstants } from "../lib/formats.ts";
+import { localInstants, timesIn } from "../lib/formats.ts";
 import { type Burn } from "./burn.ts";
 import { NEARLY_EMPTY_PCT } from "./forecast.ts";
 import { type AccountUse, leftOf, type AccountView, type UsageModel } from "./model.ts";
@@ -285,5 +285,5 @@ export function paceText(r: PaceReport, name: (id: string) => string): string {
   const head = pick !== undefined
     ? `use ${name(pick.id)} · ${[paceFacts(pick)].map((f) => [pickState(f), usedLine(f, true), whenLine(f, r.at)].filter((x) => x !== undefined && x !== "").join(" · "))[0] ?? ""} · ${r.roomier === true ? "far more room than the nearly empty one" : `${r.byOrder === true ? "the first in your order" : "the soonest reset"} with room under its pace`}`
     : `over pace: no Claude account has room${r.fallback === undefined ? "" : `; if one must start, ${name(r.fallback)}`}`;
-  return [head, ...r.accounts.map((p) => `${p.tool} ${name(p.id)}: ${paceLine(p, r.at)}`), ...(r.claude === undefined ? [] : [togetherLine(r.claude, r.at)]), BUDGET].join("\n");
+  return [head, ...r.accounts.map((p) => `${p.tool} ${name(p.id)}: ${paceLine(p, r.at)}`), ...(r.claude === undefined ? [] : [togetherLine(r.claude, r.at)]), `${BUDGET} · ${timesIn(r.at)}`].join("\n");
 }

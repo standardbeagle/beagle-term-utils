@@ -23,7 +23,7 @@
 
 import { actionButton } from "../lib/actions.ts";
 import { choose, filterBar, token } from "../lib/filter.ts";
-import { dayClock, localInstants } from "../lib/formats.ts";
+import { dayClock, splitInstants } from "../lib/formats.ts";
 import { html, type Html, inTime } from "../lib/html.ts";
 import { type AccountView, leftOf, TOOL_ORDER, type UsageModel } from "./model.ts";
 import { HOLIDAY_RESET_ENDS, NO_NOTES, type AccountNotes } from "./notes.ts";
@@ -358,7 +358,7 @@ function hostsAndProviders(m: UsageModel, now: number, opts: PanelOptions): Html
 <div class="hosts">${chips}</div>
 ${down.map((h) => html`<div class="note bad"><b>${h.host}</b> ${h.error ?? ""}</div>`)}
 ${asleep.map((h) => html`<div class="note"><b>${h.host}</b> <span class="muted">asleep by design (runs part of the time); not an error</span></div>`)}
-${unread.map((a) => html`<div class="note"><b>${PROVIDER[a.tool]} ${shortName(a.label)}</b>${a.plan === undefined ? "" : html` <span class="muted">${a.plan}</span>`} <span class="muted">${localInstants(a.error ?? "", now)}</span></div>`)}
+${unread.map((a) => html`<div class="note"><b>${PROVIDER[a.tool]} ${shortName(a.label)}</b>${a.plan === undefined ? "" : html` <span class="muted">${a.plan}</span>`} <span class="muted">${splitInstants(a.error ?? "").map((s) => typeof s === "number" ? localTime(s, now) : html`${s}`)}</span></div>`)}
 ${filters}
 </details>`;
 }

@@ -140,7 +140,7 @@ ${filters}
 ${m.error === undefined ? "" : html`<div class="err">${m.error}</div>`}
 ${m.owners.length === 0 && m.error === undefined ? html`<div class="empty">Nothing is queued or running on the fleet.</div>` : ""}
 ${m.owners.map((o) => ownerSection(o, now))}
-<footer>by agent and task · from beaglectl fleet top · ${clock(m.at, now)}</footer>`;
+<footer>by agent and task · from beaglectl fleet top · <time data-local="${String(m.at)}">${clock(m.at, now)}</time></footer>`;
 }
 
 /** The queue in one pinned line: counts, then what stalls and the oldest wait. */

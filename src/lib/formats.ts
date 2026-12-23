@@ -24,11 +24,21 @@ export function localeOfPosix(v: string | undefined): string | undefined {
   }
 }
 
+/** node names a zone it could not read (an empty TZ) "Etc/Unknown", and then refuses that name itself. */
+function usableZone(zone: string): string {
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: zone });
+    return zone;
+  } catch {
+    return "UTC";
+  }
+}
+
 export function hostFormats(env: Readonly<Record<string, string | undefined>> = process.env): Formats {
   const sys = Intl.DateTimeFormat().resolvedOptions();
   // As POSIX reads them: the first that is set decides, whatever it holds.
   const posix = [env["LC_ALL"], env["LC_TIME"], env["LANG"]].find((v) => v !== undefined && v !== "");
-  return { locale: localeOfPosix(posix) ?? sys.locale, timeZone: sys.timeZone };
+  return { locale: localeOfPosix(posix) ?? sys.locale, timeZone: usableZone(sys.timeZone) };
 }
 
 let forced: Formats | undefined;
@@ -92,15 +102,30 @@ export function clock(at: number, now: number): string {
   return say(at, day) === say(now, day) ? say(at, time()) : dayClock(at, now);
 }
 
+/** clock and the zone it is in: for a line read in a window that may be elsewhere. */
+export function clockZone(at: number, now: number): string {
+  return `${clock(at, now)} ${zoneName(at)}`;
+}
+
+/** "times in CST": said once in a text with several times. */
+export function timesIn(at: number): string {
+  return `times in ${zoneName(at)}`;
+}
+
 /** Date and time in full, for a list that goes back months. */
 export function dateClock(at: number): string {
   return say(at, { dateStyle: "medium", timeStyle: "short" });
 }
 
-/** A text from another host (its probe's error) with each ISO instant in it said as dayClock. */
-export function localInstants(text: string, now: number): string {
-  return text.replace(/\b\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?Z/g, (iso) => {
-    const at = Date.parse(iso);
-    return Number.isNaN(at) ? iso : dayClock(at, now);
+/** A text from another host (its probe's error) cut at each ISO instant in it: words as text, instants as epoch ms. */
+export function splitInstants(text: string): (string | number)[] {
+  return text.split(/\b(\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?Z)/).map((s, i) => {
+    const at = i % 2 === 1 ? Date.parse(s) : NaN;
+    return Number.isNaN(at) ? s : at;
   });
+}
+
+/** The same text with each instant said as dayClock. */
+export function localInstants(text: string, now: number): string {
+  return splitInstants(text).map((s) => typeof s === "number" ? dayClock(s, now) : s).join("");
 }
