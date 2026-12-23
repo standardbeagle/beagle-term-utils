@@ -118,7 +118,7 @@ test("the Claude accounts come first, the pick first among them; other tools aft
 test("hosts and providers: collapsed at the bottom; a part-time host is asleep, not an error; unread accounts say why", () => {
   const m = buildModel([
     probe("hub", [acct({ id: "claude:a", label: "a@example.com", windows: [week(10, "2026-12-26T00:00:00Z")] }),
-      acct({ id: "opencode:kimi", tool: "opencode", label: "kimi", where: "opencode", error: "no usage reported (no active plan?)" })]),
+      acct({ id: "opencode:glm", tool: "opencode", label: "glm", where: "opencode", error: "no usage reported (no active plan?)" })]),
     { host: "sleepy", error: "unreachable: Connection closed" },
     { host: "down", error: "unreachable: timed out" },
   ], NOW, "hub");
@@ -126,8 +126,8 @@ test("hosts and providers: collapsed at the bottom; a part-time host is asleep, 
   assert.match(html, /<details class="more" id="hosts"><summary>Hosts and providers <span class="muted">1 hosts read · 1 asleep · 1 not read · 1 account not read<\/span><\/summary>/);
   assert.match(html, /<span class="host asleep"[^>]*><i><\/i>sleepy <span class="muted">asleep<\/span>/);
   assert.match(html, /<div class="note bad"><b>down<\/b> unreachable: timed out<\/div>/);
-  assert.match(html, /<b>opencode kimi<\/b> <span class="muted">no usage reported \(no active plan\?\)<\/span>/);
-  assert.doesNotMatch(html.slice(0, html.indexOf('<details class="more"')), /kimi/, "an unread account is in neither");
+  assert.match(html, /<b>opencode glm<\/b> <span class="muted">no usage reported \(no active plan\?\)<\/span>/);
+  assert.doesNotMatch(html.slice(0, html.indexOf('<details class="more"')), /opencode glm/, "an unread account is in neither");
   assert.ok(html.indexOf('<details class="more"') > html.indexOf('<section class="details"'));
 });
 
