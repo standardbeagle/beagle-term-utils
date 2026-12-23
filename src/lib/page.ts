@@ -44,7 +44,7 @@ export function panelData(sub: string, body: Html, live: Liveness, flash?: Flash
   return { sub, body: body.value, live, ...(flash === undefined ? {} : { flash }), ...(pin === undefined ? {} : { pin }) };
 }
 
-// Plain JavaScript: it runs in the frame, not in node. duration() and clock() mirror lib/time.ts.
+// Plain JavaScript: it runs in the frame, not in node. duration() mirrors lib/time.ts, the times lib/formats.ts.
 const SCRIPT = String.raw`
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -58,11 +58,19 @@ const SCRIPT = String.raw`
     const d = Math.floor(h / 24);
     return h % 24 === 0 ? d + "d" : d + "d " + (h % 24) + "h";
   };
+  // The window's own zone, language and clock; the same words as formats.ts, which cannot be imported here.
+  const hour = new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hour12 ? "numeric" : "2-digit";
+  const hourMinute = (d) => d.toLocaleTimeString(undefined, { hour, minute: "2-digit" });
+  const inFull = (at) => new Date(at).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric", hour, minute: "2-digit", timeZoneName: "short" });
+  // On hover: the date and zone in full. Set only when it changes, so an open tooltip is not redrawn each second.
+  const hover = (el, at) => { const t = inFull(at); if (el.title !== t) el.title = t; };
+  // Six days or more away: with its date, so it cannot be read as this week's.
+  const dayOf = (d, now) => d.toLocaleDateString(undefined, Math.abs(d - now) >= 6 * 864e5 ? { weekday: "short", day: "numeric", month: "short" } : { weekday: "short" }).replace(",", "");
   const clock = (at, now) => {
     const d = new Date(at);
-    const hm = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+    const hm = hourMinute(d);
     if (new Date(now).toDateString() === d.toDateString()) return hm;
-    return d.toLocaleDateString("en-GB", { weekday: "short" }) + " " + hm;
+    return dayOf(d, now) + " " + hm;
   };
   let data = null;
   // The user's view of the data: kept across refreshes because the page itself is never reloaded.
@@ -221,18 +229,20 @@ const SCRIPT = String.raw`
     const now = Date.now();
     for (const el of document.querySelectorAll("[data-ago]")) {
       el.textContent = (el.dataset.pre || "") + duration(now - Number(el.dataset.ago));
+      hover(el, Number(el.dataset.ago));
     }
-    // [data-local]: a time in the reader's own time zone ("Fri 18:00"; a week or more away, with its date:
-    // "Mon 28 Dec 22:00", so it cannot be read as this week's); the server only knows UTC.
+    // [data-local]: a time in the reader's own time zone ("Fri 18:00"; six days or more away, with its date:
+    // "Mon 28 Dec 22:00", so it cannot be read as this week's); the text sent is in the watcher's zone.
     for (const el of document.querySelectorAll("[data-local]")) {
       const at = Number(el.dataset.local);
       const d = new Date(at);
-      const far = Math.abs(at - Date.now()) >= 6 * 864e5;
-      el.textContent = d.toLocaleDateString("en-GB", far ? { weekday: "short", day: "numeric", month: "short" } : { weekday: "short" }).replace(",", "") + " " + d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+      el.textContent = dayOf(d, Date.now()) + " " + hourMinute(d);
+      hover(el, at);
     }
     for (const el of document.querySelectorAll("[data-in]")) {
       const at = Number(el.dataset.in);
       el.textContent = (el.dataset.pre || "") + (at <= now ? "now" : "in " + duration(at - now));
+      hover(el, at);
     }
     status(now);
   }

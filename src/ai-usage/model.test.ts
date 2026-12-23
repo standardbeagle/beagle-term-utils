@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { useFormats } from "../lib/formats.ts";
 import { parseMachines, readProbeOutput } from "./collect.ts";
 import { bindingWindow, buildModel, dropDuplicateHosts, hereHost, type HostProbe, mergeAccounts } from "./model.ts";
 import { renderPanel } from "./panel.ts";
 import { agyWindows, claudeWindows, codexWindows, type Account, type ProbeResult } from "./probe.ts";
 import { bestOf, brief, hostsText, renderText, toneOf } from "./render.ts";
 
+useFormats({ locale: "en-GB", timeZone: "UTC" });
 const NOW = Date.parse("2026-12-18T05:00:00Z");
 const H = 3_600_000;
 
@@ -176,7 +178,7 @@ test("alerts: below 10% left once, again when empty, 'down to N% used' on reset,
   assert.equal(low.length, 1);
   assert.deepEqual([low[0]?.key, low[0]?.sig, low[0]?.severity], ["low:agy:team", "low", "warning"]);
   assert.match(low[0]?.title ?? "", /agy · Antigravity team: 94% used \(Claude models\)/);
-  assert.match(low[0]?.summary ?? "", /^resets \w{3} \d\d:\d\dZ \(in ~7h\) · on runner1$/);
+  assert.match(low[0]?.summary ?? "", /^resets \w{3} \d\d:\d\d UTC \(in ~7h\) · on runner1$/);
   const empty = usageAlerts(at(0), NOW, 10).active[0];
   assert.deepEqual([empty?.sig, empty?.severity], ["empty", "error"]);
   const back = usageAlerts(at(100), NOW, 10);

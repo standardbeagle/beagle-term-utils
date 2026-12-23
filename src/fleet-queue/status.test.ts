@@ -15,6 +15,7 @@ function start(fake: FakeBeaglectl, args: readonly string[]): { child: ChildProc
   const child = spawn(process.execPath, [MAIN, ...args], {
     env: {
       ...process.env,
+      LC_ALL: "en_GB.UTF-8",
       FLEET_VIEWS_BEAGLECTL: fake.bin,
       BEAGLE_PROCESS_TOKEN: "test-token",
       BEAGLE_PROCESS_ID: "test",
@@ -43,7 +44,7 @@ test("--status sets one status item per refresh, and clears it when stopped", as
     const set = fake.calls().find((c) => c.startsWith("status set fleet-queue ")) ?? "";
     // The pinned line as plain text; a few lines of detail (newlines logged as \n) ending in what a click does.
     assert.match(set, new RegExp(
-      "^status set fleet-queue fleet 1 running · 1 waiting · oldest wait \\d+s · \\d\\d:\\d\\d "
+      "^status set fleet-queue fleet 1 running · 1 waiting · oldest wait \\d+s · \\d\\d:\\d\\d \\S+ "
       + "--title 1 running · 1 waiting · oldest wait \\d+s \\(lint\\)\\\\nmachines: runner3 1▶ 1⏸\\\\nclick: open fleet-queue "
       + "--tone ok --click fleet-queue --open$",
     ));

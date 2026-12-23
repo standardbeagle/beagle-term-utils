@@ -35,7 +35,7 @@ function view(now: number = NOW, hostDown = false): UsageModel {
   const known = new Map([[`claude:${GONE}`, "erin@example.com"], ["claude:22222222-0000-4000-8000-000000000003", "frank@example.com"], ["claude:dana", "dana@example.com"]]);
   return withBurn(m, read, now, { known });
 }
-const GONE_LINE = /98% used, last read .{3} \d\d:\d\dZ, not signed in · resets .{3} \d\d:\d\dZ \(in ~10h\)/;
+const GONE_LINE = /98% used, last read .{3} \d\d:\d\d, not signed in · resets .{3} \d\d:\d\d \(in ~10h\)/;
 const away = (m: UsageModel): string[] => m.accounts.filter((a) => a.away !== undefined).map((a) => a.label).sort();
 
 test("every remembered account is listed, signed in or not; a token's hash is not an account", () => {
@@ -58,7 +58,8 @@ test("every view says a signed-out account's last reading, when it was read and 
     pace: JSON.stringify(paceReport(m, NOW)),
   };
   for (const [name, text] of Object.entries(views)) {
-    assert.match(text, GONE_LINE, name);
+    // The panel's times are elements the page makes the reader's own.
+    assert.match(text.replaceAll(/<\/?time[^>]*>/g, ""), GONE_LINE, name);
     // The tooltip says the two read last and counts the rest.
     assert.match(text, name === "tooltip" ? /\+2 more not signed in/ : /frank/, name);
     if (name !== "tooltip") assert.match(text, /no usage recorded/, name);

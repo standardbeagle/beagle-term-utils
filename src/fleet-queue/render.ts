@@ -2,7 +2,8 @@ import { actionButton } from "../lib/actions.ts";
 import { choose, filterBar, toggle, token } from "../lib/filter.ts";
 import { ago, dot, html, type Html, pill, type Tone } from "../lib/html.ts";
 import { mdText } from "../lib/pin.ts";
-import { clock, duration } from "../lib/time.ts";
+import { clock } from "../lib/formats.ts";
+import { duration } from "../lib/time.ts";
 import type { Owner, QueueModel, Task, TaskState } from "./model.ts";
 
 const TONE: Record<TaskState, Tone> = { running: "ok", stalled: "bad", waiting: "warn", held: "info" };
@@ -139,7 +140,7 @@ ${filters}
 ${m.error === undefined ? "" : html`<div class="err">${m.error}</div>`}
 ${m.owners.length === 0 && m.error === undefined ? html`<div class="empty">Nothing is queued or running on the fleet.</div>` : ""}
 ${m.owners.map((o) => ownerSection(o, now))}
-<footer>by agent and task · from beaglectl fleet top · ${clock(m.at, now)}</footer>`;
+<footer>by agent and task · from beaglectl fleet top · <time data-local="${String(m.at)}">${clock(m.at, now)}</time></footer>`;
 }
 
 /** The queue in one pinned line: counts, then what stalls and the oldest wait. */

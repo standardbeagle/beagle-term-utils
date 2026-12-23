@@ -2,7 +2,7 @@
 // pinned note (`beaglectl surface pin`), a markdown strip folded to one line that never scrolls away.
 
 import type { Liveness } from "./live.ts";
-import { clock } from "./time.ts";
+import { clockZone } from "./formats.ts";
 
 /** Text as markdown that shows literally: emails and task names may hold _ * [ ] and the like. */
 export function mdText(s: string): string {
@@ -13,10 +13,10 @@ export function mdText(s: string): string {
 export function pinLine(summary: string, live: Liveness, now: number): string {
   switch (live.mode) {
     case "stopped":
-      return `■ stopped ${clock(live.stoppedAt ?? now, now)} · ${summary}`;
+      return `■ stopped ${clockZone(live.stoppedAt ?? now, now)} · ${summary}`;
     case "snapshot":
-      return `${summary} · snapshot ${clock(live.checkedAt, now)}`;
+      return `${summary} · snapshot ${clockZone(live.checkedAt, now)}`;
     case "watch":
-      return `${live.refreshing === true ? "↻ " : ""}${summary} · ${clock(live.checkedAt, now)}`;
+      return `${live.refreshing === true ? "↻ " : ""}${summary} · ${clockZone(live.checkedAt, now)}`;
   }
 }

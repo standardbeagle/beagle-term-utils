@@ -1,8 +1,9 @@
 import { mdText } from "../lib/pin.ts";
 import { type Html, type Tone } from "../lib/html.ts";
+import { dayClockZone, localInstants } from "../lib/formats.ts";
 import { until } from "../lib/time.ts";
 import { type AccountView, leftOf, TOOL_NAME, TOOL_ORDER, type UsageModel } from "./model.ts";
-import { claudeTogether, paceReport, utcClock } from "./pace.ts";
+import { claudeTogether, paceReport } from "./pace.ts";
 import type { Tool, UsageWindow } from "./probe.ts";
 import { readConfig } from "../lib/config.ts";
 import { onPath, SWITCH_COMMAND } from "./act.ts";
@@ -73,13 +74,13 @@ export function pickText(m: UsageModel, now: number): string | undefined {
   return `${r.pick === undefined ? "if one must start" : "use"} ${shortName(a.label)} · ${[pickState(f), usedLine(f, r.pick !== undefined), whenLine(f, now)].filter((x) => x !== undefined && x !== "").join(" · ")}`;
 }
 
-/** One account's state and when, for the table: "over pace · 86% used, 44% expected by now · empty ~Mon 20:14Z (in ~4h), …". */
+/** One account's state and when, for the table: "over pace · 86% used, 44% expected by now · empty ~Mon 20:14 (in ~4h), …". */
 export function readingText(r: Reading, now: number): string {
   return [r.state, usedLine(r), whenLine(r, now)].filter((x) => x !== undefined && x !== "").join(" · ");
 }
 
 export function renderText(m: UsageModel, now: number): string {
-  const lines = [`AI usage · read ${utcClock(m.at)} — ${String(m.accounts.filter((a) => a.away === undefined).length)} accounts on ${String(m.hostsProbed)} hosts`];
+  const lines = [`AI usage · read ${dayClockZone(m.at, now)} — ${String(m.accounts.filter((a) => a.away === undefined).length)} accounts on ${String(m.hostsProbed)} hosts`];
   const pick = pickText(m, now);
   if (pick !== undefined) lines.push(`Claude · ${pick}`);
   const together = claudeTogether(m, now);
@@ -98,7 +99,7 @@ export function renderText(m: UsageModel, now: number): string {
         lines.push(`      ${r.away}`);
         continue;
       }
-      if (a.error !== undefined) lines.push(`      ! ${a.error}`);
+      if (a.error !== undefined) lines.push(`      ! ${localInstants(a.error, now)}`);
       else if (r.pace !== undefined && said !== "") lines.push(`      ${said}`);
       for (const w of a.windows) {
         const left = leftOf(w);

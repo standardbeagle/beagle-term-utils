@@ -6,7 +6,8 @@ import { test } from "node:test";
 import { type AlertBook, applyOp, planAlerts } from "../lib/alerts.ts";
 import { paceAlerts, runsDryEarly, usageAlerts } from "./alerts.ts";
 import { buildModel, type HostProbe, type UsageModel, withBurn } from "./model.ts";
-import { accountPace, paceReport, paceText, PACE_SHARE, utcClock, WEEK_MS } from "./pace.ts";
+import { dayClock, useFormats } from "../lib/formats.ts";
+import { accountPace, paceReport, paceText, PACE_SHARE, WEEK_MS } from "./pace.ts";
 import { answer, launchDirs } from "./pace-cmd.ts";
 import { type Account, claudeConfigs, type UsageWindow } from "./probe.ts";
 
@@ -16,6 +17,7 @@ function must<T>(x: T | undefined): T {
   return x;
 }
 // The fleet on 2026-12-21 at 14:00Z, with the names made up.
+useFormats({ locale: "en-GB", timeZone: "UTC" });
 const NOW = Date.parse("2026-12-21T14:00:00Z");
 
 const acct = (over: Partial<Account> & Pick<Account, "id">): Account => ({ tool: "claude", label: over.id, where: "wsl", windows: [], ...over });
@@ -69,7 +71,7 @@ test("today: main over pace and dry by ~19:52Z, second on pace past its 5/7 poin
   assert.equal(main.state, "over");
   assert.equal(Math.round(mp.linePct), 43, "51 h into a 120 h budget");
   assert.equal(mp.rateFrom, "recent");
-  assert.equal(utcClock(must(mp.dryAt)), "Mon 19:52Z");
+  assert.equal(dayClock(must(mp.dryAt), NOW), "Mon 19:52");
   assert.ok(mp.drysEarly, "dry three days before its 5/7 point");
   const second = by("claude:second");
   assert.equal(must(second.pace).linePct, 100, "past its 5/7 point the rest may all be used before the reset");
@@ -81,9 +83,9 @@ test("today: main over pace and dry by ~19:52Z, second on pace past its 5/7 poin
   assert.equal(r.pick, "claude:second", "resets soonest and has room: use it or lose it");
   assert.equal(r.overPace, false);
   const text = paceText(r, (id) => id);
-  assert.match(text, /^use claude:second · 96% used \(4% left\) · resets Tue 00:00Z \(in ~10h\) · the soonest reset with room under its pace$/m);
-  assert.match(text, /^claude claude:main: in use · 80% used · ~4-9h to empty, then second once it resets Tue 00:00Z · resets in ~5d · 3\.4%\/h now$/m);
-  assert.match(text, /^claude claude:second: not in use · 96% used · resets Tue 00:00Z \(in ~10h\)$/m, "one waiting gets no time to empty");
+  assert.match(text, /^use claude:second · 96% used \(4% left\) · resets Tue 00:00 \(in ~10h\) · the soonest reset with room under its pace$/m);
+  assert.match(text, /^claude claude:main: in use · 80% used · ~4-9h to empty, then second once it resets Tue 00:00 · resets in ~5d · 3\.4%\/h now$/m);
+  assert.match(text, /^claude claude:second: not in use · 96% used · resets Tue 00:00 \(in ~10h\)$/m, "one waiting gets no time to empty");
   assert.match(text, /^3 Claude accounts together: 92% used, 68% expected by now · all empty in ~5h\+, next refill in ~10h$/m);
 });
 
@@ -151,7 +153,7 @@ test("the pace alert: raised once hours ahead, held while over its line, 'back o
   assert.ok(op?.op === "raise");
   assert.deepEqual([op.alert.key, op.alert.sig, op.alert.severity], ["pace:claude:main", "over", "warning"]);
   assert.equal(op.alert.title, "Claude main: ~4-9h to empty");
-  assert.equal(op.alert.summary, "80% used · ~4-9h to empty, then second once it resets Tue 00:00Z · resets in ~5d · 3.4%/h now · on hub");
+  assert.equal(op.alert.summary, "80% used · ~4-9h to empty, then second once it resets Tue 00:00 · resets in ~5d · 3.4%/h now · on hub · times in UTC");
   assert.ok(op.alert.title.length <= 80, "a notice title people read at a glance");
   assert.deepEqual(refresh(today(3.6)), [], "the same episode at another rate: not posted again");
   // Idle now (no recent use) but still over its line: the notice stands as it is.

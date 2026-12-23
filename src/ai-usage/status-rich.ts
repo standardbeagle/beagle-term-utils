@@ -12,6 +12,7 @@ import { claudeTogether } from "./pace.ts";
 import { ICON, readingTone, segment, statusText, textWidth } from "./status-line.ts";
 import { otherParts, othersOf, placesText } from "./tooltip.ts";
 import { blockedWords, leadOf, LEGEND, ordered, type Reading, rateWords, shortName, togetherLine, usedLine, whenLine, waitWords } from "./words.ts";
+import { timesIn } from "../lib/formats.ts";
 import { NARROW, NORMAL, WIDE, type StatusRich, type StatusSegment, type StatusTooltipRow, type StatusTooltipSection } from "../lib/status.ts";
 
 export const MAX_SEGMENTS = 6;
@@ -48,7 +49,7 @@ function segmentOf(r: Reading, now: number): StatusSegment {
   return {
     text: segment(r, now, false),
     ...(tone === undefined ? {} : { tone }),
-    title: [heading(r, undefined), ...rowsOf(r, now).map((x) => `${x.label}: ${x.value ?? ""}`)].join("\n"),
+    title: [heading(r, undefined), ...rowsOf(r, now).map((x) => `${x.label}: ${x.value ?? ""}`), timesIn(now)].join("\n"),
     ...(r.usedPct === undefined ? {} : { meter: used(r.usedPct) }),
   };
 }
@@ -82,7 +83,7 @@ export function statusRich(m: UsageModel, now: number, width: number): StatusRic
     ...(m.hostErrors.length === 0 ? [] : [`Not read: ${m.hostErrors.map((e) => e.host).join(", ")}`]),
     ...(together !== undefined || readable.some((r) => r.expectedPct !== undefined) ? [LEGEND] : []),
   ];
-  if (notes.length > 0) sections.push({ note: notes.join(" · ") });
+  sections.push({ note: [...notes, timesIn(now)].join(" · ") });
 
   const long = statusText(m, now, WIDE);
   return {

@@ -20,6 +20,7 @@
 // of all Claude work and the time it runs empty, the ones waiting get none, and one budget line covers them together
 // (claudeTogether). The pace line of each account still decides which one a new session should use.
 
+import { localInstants, timesIn } from "../lib/formats.ts";
 import { type Burn } from "./burn.ts";
 import { NEARLY_EMPTY_PCT } from "./forecast.ts";
 import { type AccountUse, leftOf, type AccountView, type UsageModel } from "./model.ts";
@@ -269,18 +270,10 @@ export function paceReport(m: UsageModel, now: number, among?: ReadonlySet<strin
   };
 }
 
-/** "Mon 19:55Z": an instant as the alerts and the pace text say it, the same on every host. */
-export function utcClock(at: number): string {
-  const d = new Date(at);
-  const day = d.toLocaleDateString("en-GB", { weekday: "short", timeZone: "UTC" });
-  const hm = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
-  return `${day} ${hm}Z`;
-}
-
 /** One account's pace in a line, in the words every surface uses (words.ts):
- * "over pace · 86% used, 44% expected by now · empty ~Mon 20:14Z (in ~4h), 5d before reset Sat 11:00Z · 3.3%/h". */
+ * "over pace · 86% used, 44% expected by now · empty ~Mon 20:14 (in ~4h), 5d before reset Sat 11:00 · 3.3%/h". */
 export function paceLine(p: AccountPace, now: number): string {
-  if (p.pace === undefined) return `${STATE_WORD.unknown}${p.why === undefined ? "" : ` (${p.why})`}`;
+  if (p.pace === undefined) return `${STATE_WORD.unknown}${p.why === undefined ? "" : ` (${localInstants(p.why, now)})`}`;
   const f = paceFacts(p);
   const parts = [f.state, usedLine(f), whenLine(f, now), rateWords(f), p.blocked && p.state !== "empty" ? "a shorter limit is full now" : undefined];
   return parts.filter((x) => x !== undefined && x !== "").join(" · ");
@@ -292,5 +285,5 @@ export function paceText(r: PaceReport, name: (id: string) => string): string {
   const head = pick !== undefined
     ? `use ${name(pick.id)} · ${[paceFacts(pick)].map((f) => [pickState(f), usedLine(f, true), whenLine(f, r.at)].filter((x) => x !== undefined && x !== "").join(" · "))[0] ?? ""} · ${r.roomier === true ? "far more room than the nearly empty one" : `${r.byOrder === true ? "the first in your order" : "the soonest reset"} with room under its pace`}`
     : `over pace: no Claude account has room${r.fallback === undefined ? "" : `; if one must start, ${name(r.fallback)}`}`;
-  return [head, ...r.accounts.map((p) => `${p.tool} ${name(p.id)}: ${paceLine(p, r.at)}`), ...(r.claude === undefined ? [] : [togetherLine(r.claude, r.at)]), BUDGET].join("\n");
+  return [head, ...r.accounts.map((p) => `${p.tool} ${name(p.id)}: ${paceLine(p, r.at)}`), ...(r.claude === undefined ? [] : [togetherLine(r.claude, r.at)]), `${BUDGET} · ${timesIn(r.at)}`].join("\n");
 }

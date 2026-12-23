@@ -30,7 +30,7 @@ import {
   clearStatus, NORMAL, parseStatusWidth, plainLine, richStatusAvailable, setStatus, statusAvailable, type StatusItem, type StatusRich,
   type StatusTone, toneOf, worseTone,
 } from "./status.ts";
-import { clock } from "./time.ts";
+import { clock, clockZone } from "./formats.ts";
 
 export interface ViewSpec<M> {
   /** The command's name, also the surface id. */
@@ -578,7 +578,7 @@ async function watch<M>(
     await stop();
   } else if (s.panelOn && s.shown !== undefined) {
     const live: Liveness = { ...s.shown.live, mode: "stopped", stoppedAt: now, refreshing: false };
-    await send({ ...s.shown, live }, `${spec.title} · stopped ${clock(now, now)}`);
+    await send({ ...s.shown, live }, `${spec.title} · stopped ${clockZone(now, now)}`);
   }
   if (panel) {
     const after = stop !== undefined ? " · status item cleared" : s.shown !== undefined ? " · the last view stays, marked stopped" : "";

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { useFormats } from "../lib/formats.ts";
 import { statusItem, type ViewSpec } from "../lib/view.ts";
 import { html } from "../lib/html.ts";
 import { NARROW, NORMAL, WIDE } from "../lib/status.ts";
@@ -7,6 +8,7 @@ import { usageAlerts } from "./alerts.ts";
 import { acct, fleet, H, NOW, probe, week } from "./fixture.test-util.ts";
 import { buildModel, type UsageModel } from "./model.ts";
 import { paceReport, paceText } from "./pace.ts";
+import { renderPanel } from "./panel.ts";
 import { renderText } from "./render.ts";
 import { ITEM_CHARS, statusText, statusTone, textWidth } from "./status-line.ts";
 import { statusRich } from "./status-rich.ts";
@@ -60,7 +62,7 @@ test("the tooltip: the lead as heading, status line, detail line; then one line 
   assert.equal(lead, [
     "✻ Claude alice · max 20x · hub (here), box1",
     "in use · 86% used · 3.3%/h now",
-    "~3-6h to empty, then bob once it resets Tue 00:00Z · resets in ~5d",
+    "~3-6h to empty, then bob once it resets Tue 00:00 · resets in ~5d",
   ].join("\n"));
   assert.deepEqual(others?.split("\n").slice(0, 4), [
     "Other accounts",
@@ -68,7 +70,7 @@ test("the tooltip: the lead as heading, status line, detail line; then one line 
     "✻ Claude carol · empty · 100% used · resets in ~4d",
     "◎ Codex dev · under pace · 15% used · resets in ~5d",
   ]);
-  assert.match(tail ?? "", /^as of Mon 16:00Z · box4 not read( · \+\d+ more in the table)?$/m);
+  assert.match(tail ?? "", /^as of Mon 16:00 UTC · box4 not read( · \+\d+ more in the table)?$/m);
   assert.match(tail ?? "", /^3 Claude accounts: all empty in ~4h\+, next refill in ~8h$/m);
   assert.match(tail ?? "", /^┃ expected by now: Claude paced to 5 of 7 days, Codex 7 of 7$/m);
   assert.ok(t.length <= MAX_TITLE);
@@ -84,14 +86,14 @@ test("the tooltip counts what does not fit, by name of what it is", () => {
 
 test("one vocabulary: the pace text, the alert and the table say what the item and tooltip say", () => {
   const text = paceText(paceReport(m, NOW), (id) => id.split(":")[1] ?? id);
-  assert.match(text, /^use bob · 96% used \(4% left\) · resets Tue 00:00Z \(in ~8h\) · the soonest reset with room under its pace$/m);
-  assert.match(text, /^claude alice: in use · 86% used · ~3-6h to empty, then bob once it resets Tue 00:00Z · resets in ~5d · 3\.3%\/h now$/m);
-  assert.match(text, /^claude carol: empty · 100% used · resets Fri 12:00Z/m);
+  assert.match(text, /^use bob · 96% used \(4% left\) · resets Tue 00:00 \(in ~8h\) · the soonest reset with room under its pace$/m);
+  assert.match(text, /^claude alice: in use · 86% used · ~3-6h to empty, then bob once it resets Tue 00:00 · resets in ~5d · 3\.3%\/h now$/m);
+  assert.match(text, /^claude carol: empty · 100% used · resets Fri 12:00/m);
   assert.match(text, /^expected by now: /m);
   const alerts = usageAlerts(m, NOW, 10).active;
   const pace = alerts.find((a) => a.key === "pace:claude:alice");
   assert.equal(pace?.title, "Claude alice: ~3-6h to empty");
-  assert.equal(pace.summary, "86% used · ~3-6h to empty, then bob once it resets Tue 00:00Z · resets in ~5d · 3.3%/h now · on box1, hub");
+  assert.equal(pace.summary, "86% used · ~3-6h to empty, then bob once it resets Tue 00:00 · resets in ~5d · 3.3%/h now · on box1, hub · times in UTC");
   const table = renderText(m, NOW);
   assert.match(table, /in use · 86% used · ~3-6h to empty, then bob/);
   assert.match(table, /^Claude · use bob · 96% used/m);
@@ -107,7 +109,7 @@ test("no false alarm: a paced account on pace near its reset raises no low alert
   assert.deepEqual(keys, ["low:claude:carol", "pace:claude:alice"]);
   const carol = usageAlerts(m, NOW, 10).active.find((a) => a.key === "low:claude:carol");
   assert.equal(carol?.title, "Claude carol: empty");
-  assert.equal(carol.summary, "resets Fri 12:00Z (in ~4d) · on tablet (win)");
+  assert.equal(carol.summary, "resets Fri 12:00 UTC (in ~4d) · on tablet (win)");
 });
 
 test("the dot is the item's own account: other accounts' alerts and a host not read do not colour it", () => {
@@ -188,4 +190,19 @@ test("before there are readings to forecast from, a Claude account is said again
   if (a === undefined) throw new Error("no account");
   assert.equal(readingOf(a, NOW).state, "over pace");
   assert.match(paceText(paceReport(one, NOW), (id) => id), /over pace · 86% used, 44% expected by now/);
+});
+
+test("every surface says its times in the viewer's zone and clock, none in UTC", () => {
+  useFormats({ locale: "en-US", timeZone: "America/Chicago" });
+  try {
+    const m = fleet();
+    const r = paceReport(m, NOW);
+    const said = [renderText(m, NOW), statusTooltip(m, NOW), JSON.stringify(statusRich(m, NOW, WIDE)), paceText(r, (id) => id), renderPanel(m, NOW).value.replaceAll(/ datetime="[^"]*"/g, ""),
+      ...usageAlerts(m, NOW, 10).active.map((a) => `${a.title} ${a.summary}`)];
+    for (const s of said) assert.doesNotMatch(s, /\d\d:\d\d(:\d\d)?Z|UTC|\b(1[3-9]|2\d):\d\d\b/, s);
+    assert.match(said[0] ?? "", /^AI usage · read Mon 10:00 AM CST — /);
+    assert.match(said[0] ?? "", /resets Mon 6:00 PM \(in ~8h\)/, "bob's Tuesday 00:00 UTC is Monday evening here");
+  } finally {
+    useFormats({ locale: "en-GB", timeZone: "UTC" });
+  }
 });

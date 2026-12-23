@@ -2,6 +2,7 @@
 
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
+import { dateClock } from "../lib/formats.ts";
 import { isRecord, parseJson } from "../lib/json.ts";
 import {
   appendEntry, type Entry, type Format, isStatus, journalDir, newId, projectOf, readJournal, STATUSES, targetTurn,
@@ -192,7 +193,7 @@ export async function main(argv: readonly string[]): Promise<number> {
       if (o.json) {
         process.stdout.write(`${JSON.stringify({ project: j.project, dir: j.dir, turns: j.turns.slice(0, n) }, null, 2)}\n`);
       } else {
-        for (const t of j.turns.slice(0, n)) process.stdout.write(`${t.id}  ${new Date(t.at).toISOString().slice(0, 16)}  ${t.status.padEnd(9)}  ${t.title}\n`);
+        for (const t of j.turns.slice(0, n)) process.stdout.write(`${t.id}  ${dateClock(t.at).padEnd(24)}  ${t.status.padEnd(9)}  ${t.title}\n`);
       }
       return 0;
     }

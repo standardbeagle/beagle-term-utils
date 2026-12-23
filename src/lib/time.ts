@@ -22,11 +22,3 @@ export function toEpochMs(v: string | number | undefined): number | undefined {
   const t = Date.parse(v);
   return Number.isNaN(t) ? undefined : t;
 }
-
-/** Local wall-clock time, with the weekday once it is not today. */
-export function clock(at: number, now: number): string {
-  const d = new Date(at);
-  const hm = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-  if (new Date(now).toDateString() === d.toDateString()) return hm;
-  return `${d.toLocaleDateString("en-GB", { weekday: "short" })} ${hm}`;
-}

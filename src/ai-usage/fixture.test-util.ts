@@ -1,7 +1,11 @@
 // The fleet at 2026-12-21 16:00Z with the names made up: the moment the status item, tooltip, rich item, pace text,
 // alerts and table are all checked against, so every surface is held to the same words for the same facts.
+import { useFormats } from "../lib/formats.ts";
 import { buildModel, type HostProbe, type UsageModel, withBurn } from "./model.ts";
 import type { Account, UsageWindow } from "./probe.ts";
+
+// The surfaces say times in the viewer's formats; the tests hold one.
+useFormats({ locale: "en-GB", timeZone: "UTC" });
 
 export const H = 3_600_000;
 export const NOW = Date.parse("2026-12-21T16:00:00Z");
