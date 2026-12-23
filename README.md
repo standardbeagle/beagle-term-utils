@@ -61,8 +61,10 @@ it recorded usage per call, and agy, which records none, are not covered.
 ## Times
 
 Times are shown in your own time zone and your own clock (12 or 24 hour). A panel uses the zone of the window it is
-shown in; text uses this host's (`TZ`, else the system's) and the locale `LC_ALL`, `LC_TIME` or `LANG` names, and says
-the zone once ("read Mon 1:55 PM CST"). The journal's pages and reports still say this host's
+shown in. Text uses the formats of the BeagleTerm window in use, which `beaglectl formats` prints; without a window, or
+with a BeagleTerm that has no such command, it uses this host's zone (`TZ`, else the system's) and the locale `LC_ALL`,
+`LC_TIME` or `LANG` names. It says the zone once ("read Mon 1:55 PM CST"). Numbers and dollar amounts follow the same
+locale. The journal's pages and reports still say this host's
 time as `YYYY-MM-DD HH:MM`. `--json` keeps epoch milliseconds and ISO 8601 UTC.
 
 ## Config

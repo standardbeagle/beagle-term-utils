@@ -1,5 +1,6 @@
 // `ai-usage score`: how far off the Claude estimates were, from the record estimates.ts keeps.
 
+import { number } from "../lib/formats.ts";
 import { parseArgs } from "node:util";
 import { AFTER_SWITCH_MS, type Off, readRows, type Score, scoreOf } from "./estimates.ts";
 
@@ -15,7 +16,7 @@ const H = 3_600_000;
 function table(title: string, rows: readonly Off[]): string[] {
   if (rows.length === 0) return [`${title}: nothing to compare yet`];
   return [`${title}, points off on average`, "  ahead   now  before  count",
-    ...rows.map((r) => `  ${`${String(r.hours)} h`.padEnd(5)} ${r.now.toFixed(1).padStart(5)} ${r.before.toFixed(1).padStart(7)} ${String(r.count).padStart(6)}`)];
+    ...rows.map((r) => `  ${`${String(r.hours)} h`.padEnd(5)} ${number(r.now, 1).padStart(5)} ${number(r.before, 1).padStart(7)} ${String(r.count).padStart(6)}`)];
 }
 
 export function scoreText(s: Score): string {
@@ -26,7 +27,7 @@ export function scoreText(s: Score): string {
     ...table("All", s.all),
     ...table(`First ${String(AFTER_SWITCH_MS / H)} h after a switch`, s.afterSwitch),
     s.empty === undefined ? "Time to empty: no account in use has run empty yet"
-      : `Time to empty: ${s.empty.hoursOff.toFixed(1)} h off on average, inside the range ${String(s.empty.insidePct)}% of ${String(s.empty.count)} times`,
+      : `Time to empty: ${number(s.empty.hoursOff, 1)} h off on average, inside the range ${String(s.empty.insidePct)}% of ${String(s.empty.count)} times`,
   ].join("\n");
 }
 

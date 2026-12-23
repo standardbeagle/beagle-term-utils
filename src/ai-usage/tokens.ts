@@ -1,5 +1,6 @@
 // `ai-usage tokens`: the hosts' readings (tokens-probe.ts) as one report, and what to change first. Pure.
 
+import { dollars, number } from "../lib/formats.ts";
 import {
   BANDS, LIMITS, PRICES, type RepeatedPrompt, type SessionRow, STARTUP, type TokensProbe, type TokenTool, type ToolTokens, type UsageRow,
 } from "./tokens-probe.ts";
@@ -138,9 +139,9 @@ export function contentLines(t: ToolTokens, max = 12): ContentLine[] {
   return top;
 }
 
-const usd = (x: number): string => `$${x >= 100 ? Math.round(x).toLocaleString("en-US") : x.toFixed(x >= 10 ? 0 : 2)}`;
+const usd = (x: number): string => dollars(x, x >= 10 ? 0 : 2);
 const pct = (x: number): string => `${String(Math.round(x * 100))}%`;
-const k = (x: number): string => (x >= 1e9 ? `${(x / 1e9).toFixed(1)}B` : x >= 1e6 ? `${(x / 1e6).toFixed(1)}M` : x >= 1e3 ? `${String(Math.round(x / 1e3))}k` : String(Math.round(x)));
+const k = (x: number): string => (x >= 1e9 ? `${number(x / 1e9, 1)}B` : x >= 1e6 ? `${number(x / 1e6, 1)}M` : x >= 1e3 ? `${number(x / 1e3)}k` : number(x));
 export { k as tokens, pct, usd };
 
 export function bandName(i: number): string {

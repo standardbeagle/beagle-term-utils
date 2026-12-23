@@ -14,6 +14,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { latestFile, readLatest, writeLatest } from "../lib/latest.ts";
+import { learnFormats } from "../lib/viewer.ts";
 import { collect } from "./collect.ts";
 import { parseLatest, type UsageModel } from "./model.ts";
 import { paceReport, type PaceReport, paceText } from "./pace.ts";
@@ -106,6 +107,7 @@ export async function paceMain(argv: readonly string[]): Promise<number> {
   } else if (v.launch) {
     if (a.launch !== undefined) process.stdout.write(`CLAUDE_CONFIG_DIR=${a.launch}\n`);
   } else {
+    await learnFormats();
     const labels = new Map(a.report.accounts.map((p) => [p.id, p.label]));
     process.stdout.write(`${paceText(a.report, (id) => labels.get(id) ?? id)}\n`);
   }

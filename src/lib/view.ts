@@ -31,6 +31,7 @@ import {
   type StatusTone, toneOf, worseTone,
 } from "./status.ts";
 import { clock, clockZone } from "./formats.ts";
+import { learnFormats } from "./viewer.ts";
 
 export interface ViewSpec<M> {
   /** The command's name, also the surface id. */
@@ -303,7 +304,7 @@ export async function runView<M>(spec: ViewSpec<M>, argv: readonly string[]): Pr
   };
 
   if (args.watchS === undefined) {
-    const model = await collect();
+    const [model] = await Promise.all([collect(), learnFormats()]);
     const now = Date.now();
     process.stdout.write(`${spec.text(model, now)}\n`);
     if (panel) {
@@ -475,7 +476,7 @@ async function watch<M>(
           slowPost = send({ ...shown, live: { ...shown.live, refreshing: true } });
         }, SLOW_COLLECT_MS)
         : undefined;
-      const model = await spec.collect();
+      const [model, saidElsewise] = await Promise.all([spec.collect(), learnFormats()]);
       clearTimeout(slow);
       await slowPost;
       if (quit) return;
@@ -489,7 +490,7 @@ async function watch<M>(
         if (tty) out.write("\x1b[H\x1b[2J");
         out.write(`${spec.text(model, now)}\n`);
       } else if (s.panelOn && shouldPost({
-        postedKey: s.postedKey, postedAt: s.postedAt, key, now, intervalS, asked, showingRefreshing: showingRefreshing || wasStale,
+        postedKey: s.postedKey, postedAt: s.postedAt, key, now, intervalS, asked: asked || saidElsewise, showingRefreshing: showingRefreshing || wasStale,
       })) {
         await show(now);
       }
