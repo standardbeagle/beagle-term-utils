@@ -22,6 +22,8 @@ test("machines: as set (~ and relative paths resolved), else machines.txt beside
   assert.deepEqual(parseConfig(undefined, "/c/b/config.json").partTime, []);
   assert.deepEqual(parseConfig('{"claudeOrder":["alice","",3,"bob"]}', "/c/b/config.json").claudeOrder, ["alice", "bob"], "names only, in order");
   assert.deepEqual(parseConfig(undefined, "/c/b/config.json").claudeOrder, []);
+  assert.deepEqual(parseConfig('{"claudeAccounts":["alice@",4,""]}', "/c/b/config.json").claudeAccounts, ["alice@"]);
+  assert.deepEqual(parseConfig(undefined, "/c/b/config.json").claudeAccounts, []);
 });
 
 test("FLEET_VIEWS_MACHINES wins over the config", () => {

@@ -86,6 +86,9 @@ Nothing about your machines is in the code. Two files hold it, both optional:
   enough). `ai-usage` assumes it when it says which account comes next and how long they last together, and `ai-usage
   pace` picks by it among the accounts with room. Without it, and for accounts it does not name, the soonest reset
   comes first.
+  `"claudeAccounts": ["alice@", "bob@"]` names the Claude accounts every view always lists, whether they are signed in,
+  signed out, expired or on a host that cannot be reached (`./install.sh --claude-accounts "alice@ bob@"`). The start of
+  a name is enough; end it with `@` so that it cannot match a longer one.
 
 - `~/.config/beagle-term-utils/account-notes.json`, what only you know about an account, kept on this machine and never
   sent anywhere. Today, the one-time holiday reset each Claude account has or has not used yet (the panel lists the
@@ -239,9 +242,9 @@ Every ai-usage collection records each account's windows in `~/.local/state/flee
 from it ([docs/pace.md](docs/pace.md) says how, and how far off they are), so a restarted watcher keeps its rate and an
 opened view shares the watcher's readings. It is bounded: 30 days, thinned
 to one reading per account, window and hour after 48 hours, and never more than 60,000 lines (about 3 MB for a month
-of 10 accounts read every 5 minutes). It holds no tokens or emails, only account ids.
+of 10 accounts read every 5 minutes), beside the last reading of each account and window, which is always kept. It holds no tokens or emails, only account ids.
 The names of the accounts are in `ai-usage-names.json` beside it, so an account signed out of everywhere is still
-listed by name, with its last reading, and keeps its place in your `claudeOrder` (at most 100 names).
+listed by name, with its last reading, and keeps its place in your `claudeOrder` (at most 100 names, and the ones in `claudeAccounts` are never the ones dropped).
 
 Every 15 minutes the Claude estimate is recorded too, in `ai-usage-estimates.jsonl` beside it, and what was read 1, 3
 and 6 hours later is filled in. `ai-usage score` (`--json`) prints how far off the estimates were, overall and in the
@@ -365,7 +368,7 @@ this host too. The probe reads that host's sign-ins:
 
 It asks each vendor's own usage endpoint, the same ones the CLIs use. Tokens stay on their host.
 The probe prints only account ids, emails, plans and percentages. It never refreshes a token: refresh tokens rotate, so
-a refresh here would sign out the CLI that owns the login. An expired token shows as "usage unknown until <tool> next
+a refresh here would sign out the CLI that owns the login. An expired token shows as "no new reading until <tool> next
 refreshes it".
 
 Equal account ids are one account. The best read of it is kept (no error, the most windows), along with any readable

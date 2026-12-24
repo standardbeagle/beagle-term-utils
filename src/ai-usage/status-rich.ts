@@ -9,8 +9,8 @@
 
 import { TOOL_NAME, type UsageModel } from "./model.ts";
 import { claudeTogether } from "./pace.ts";
-import { ICON, readingTone, segment, statusText, textWidth } from "./status-line.ts";
-import { otherParts, othersOf, placesText } from "./tooltip.ts";
+import { ICON, lineReadings, readingTone, segment, statusText, textWidth } from "./status-line.ts";
+import { declaredFirst, otherParts, othersOf, placesText } from "./tooltip.ts";
 import { blockedWords, leadOf, LEGEND, ordered, type Reading, rateWords, shortName, togetherLine, usedLine, whenLine, waitWords } from "./words.ts";
 import { timesIn } from "../lib/formats.ts";
 import { NARROW, NORMAL, WIDE, type StatusRich, type StatusSegment, type StatusTooltipRow, type StatusTooltipSection } from "../lib/status.ts";
@@ -21,6 +21,7 @@ export const MAX_ROWS_PER_SECTION = 12;
 export const MAX_ROWS = 40;
 export const MAX_LONG = 160;
 const MAX_HEADING = 80;
+const NO_LIVE = "No live reading";
 
 const used = (pct: number): { value: number; max: number } => ({ value: Math.max(0, Math.min(100, pct)), max: 100 });
 
@@ -30,10 +31,11 @@ function clip(s: string, n: number): string {
 
 function heading(r: Reading, here: string | undefined): string {
   const a = r.account;
-  return clip(`${ICON[a.tool]} ${TOOL_NAME[a.tool]} ${shortName(a.label)}${a.plan === undefined ? "" : ` · ${a.plan}`} · ${placesText(r, here)}`, MAX_HEADING);
+  return clip(`${ICON[a.tool]} ${TOOL_NAME[a.tool]} ${shortName(a.label)}${a.plan === undefined ? "" : ` · ${a.plan}`}${a.hosts.length === 0 ? "" : ` · ${placesText(r, here)}`}`, MAX_HEADING);
 }
 
 function rowsOf(r: Reading, now: number): StatusTooltipRow[] {
+  if (r.away !== undefined) return [{ label: NO_LIVE, value: r.away }];
   if (r.error !== undefined) return [{ label: "not read", value: r.error, tone: "warn" }];
   if (r.usedPct === undefined) return [{ label: "usage", value: "no usage reported" }];
   const tone = readingTone(r, now);
@@ -57,14 +59,14 @@ function segmentOf(r: Reading, now: number): StatusSegment {
 export function statusRich(m: UsageModel, now: number, width: number): StatusRich {
   const lead = leadOf(m, now);
   const all = ordered(m, now, lead);
-  const readable = all.filter((r) => r.usedPct !== undefined);
+  const inLine = lineReadings(m, now, lead);
   const shownInLine = width === NARROW || width === NORMAL ? 1 : statusText(m, now, width).split("   ").length;
-  const segments = readable.slice(0, Math.min(MAX_SEGMENTS, Math.max(1, shownInLine))).map((r) => segmentOf(r, now));
+  const segments = inLine.slice(0, Math.min(MAX_SEGMENTS, Math.max(1, shownInLine))).map((r) => segmentOf(r, now));
 
   const sections: StatusTooltipSection[] = [];
   if (lead !== undefined) sections.push({ heading: heading(lead, m.here), rows: rowsOf(lead, now) });
   const others = othersOf(m, now, lead);
-  const awayRows = others.filter(({ r }) => r.away !== undefined).map(({ r }): StatusTooltipRow => ({ label: otherParts(r, now).who, value: r.away ?? "" }));
+  const awayRows = declaredFirst(others.filter(({ r }) => r.away !== undefined)).map(({ r }): StatusTooltipRow => ({ label: otherParts(r, now).who, value: r.away ?? "" }));
   const otherRows = others.filter(({ r }) => r.away === undefined).map(({ r, next }): StatusTooltipRow => {
     const { who, what } = otherParts(r, now, next);
     const tone = readingTone(r, now);
@@ -73,7 +75,7 @@ export function statusRich(m: UsageModel, now: number, width: number): StatusRic
   const room = Math.min(MAX_ROWS_PER_SECTION, MAX_ROWS - (sections[0]?.rows?.length ?? 0));
   const shown = otherRows.length > room ? otherRows.slice(0, room - 1) : otherRows;
   if (shown.length > 0) sections.push({ heading: "Other accounts", rows: shown });
-  if (awayRows.length > 0) sections.push({ heading: "Not signed in", rows: awayRows.slice(0, MAX_ROWS_PER_SECTION) });
+  if (awayRows.length > 0) sections.push({ heading: NO_LIVE, rows: awayRows.slice(0, MAX_ROWS_PER_SECTION) });
   const together = claudeTogether(m, now);
   const wait = waitWords(m, now);
   const notes = [
@@ -81,11 +83,13 @@ export function statusRich(m: UsageModel, now: number, width: number): StatusRic
     ...(together === undefined ? [] : [togetherLine(together, now)]),
     ...(otherRows.length > shown.length ? [`+${String(otherRows.length - shown.length)} more in the table`] : []),
     ...(m.hostErrors.length === 0 ? [] : [`Not read: ${m.hostErrors.map((e) => e.host).join(", ")}`]),
-    ...(together !== undefined || readable.some((r) => r.expectedPct !== undefined) ? [LEGEND] : []),
+    ...(together !== undefined || all.some((r) => r.expectedPct !== undefined) ? [LEGEND] : []),
   ];
   sections.push({ note: [...notes, timesIn(now)].join(" · ") });
 
-  const long = statusText(m, now, WIDE);
+  // BeagleTerm refuses a longer one: then as many accounts as fit it.
+  const wide = statusText(m, now, WIDE);
+  const long = textWidth(wide) <= MAX_LONG ? wide : statusText(m, now, MAX_LONG);
   return {
     short: statusText(m, now, NARROW),
     ...(textWidth(long) <= MAX_LONG ? { long } : {}),

@@ -17,6 +17,7 @@
 
 import { dayClock, localInstants } from "../lib/formats.ts";
 import { roughly } from "./burn.ts";
+import type { LastRead } from "./forecast.ts";
 import { bindingWindow, leftOf, TOOL_NAME, type AccountView, type UsageModel } from "./model.ts";
 import { paceReport } from "./pace.ts";
 import { accountPace, type AccountPace, type ClaudeTogether, type PaceState } from "./pace.ts";
@@ -57,6 +58,8 @@ export interface Facts {
   /** When that one is worth going to, if not before then. */
   readonly nextAt?: number;
   readonly nextFrees?: boolean;
+  /** What is known of that one is an earlier reading. */
+  readonly nextLastRead?: LastRead;
   readonly resetsAt?: number;
   /** The rate the projection uses, percent an hour, and whether it is the period's average. */
   readonly ratePctPerHour?: number;
@@ -72,7 +75,7 @@ export interface Reading extends Facts {
   readonly blockedBy?: { readonly window: string; readonly resetsAt?: number };
   /** The account cannot be read. */
   readonly error?: string;
-  /** No host is signed in to it: all there is to say of it (awayLine). */
+  /** No live reading: what was last read, and why (awayLine). */
   readonly away?: string;
 }
 
@@ -92,13 +95,14 @@ export function paceFacts(p: AccountPace): Facts {
     ...(p.next === undefined ? {} : { next: shortName(p.next) }),
     ...(p.nextAt === undefined ? {} : { nextAt: p.nextAt }),
     ...(p.nextFrees === true ? { nextFrees: true } : {}),
+    ...(p.nextLastRead === undefined ? {} : { nextLastRead: p.nextLastRead }),
     resetsAt: w.resetsAt,
     ...(w.ratePctPerHour === undefined ? {} : { ratePctPerHour: w.ratePctPerHour, rateIsAverage: w.rateFrom === "period" }),
   };
 }
 
 export function readingOf(a: AccountView, now: number): Reading {
-  if (a.away !== undefined) return { account: a, away: awayLine(a, now), state: AWAY_WORD };
+  if (a.away !== undefined) return { account: a, away: awayLine(a, now), state: awayWhy(a) };
   if (a.error !== undefined) return { account: a, error: localInstants(a.error, now) };
   const full = a.windows.find((w) => leftOf(w) === 0);
   const p = accountPace(a, now);
@@ -168,24 +172,63 @@ export function ordered(m: UsageModel, now: number, lead?: Reading): Reading[] {
 
 export const AWAY_WORD = "not signed in";
 
-/** All there is to say of an account no host is signed in to: "98% used, last read Tue 15:47, not signed in · resets
- * Thu 02:00 (in ~1d)". Past its reset the old number is said as old, and the new one is not guessed. */
-export function awayLine(a: AccountView, now: number): string {
+/** Why an account has no live reading: "not signed in", "access token expired", … */
+export function awayWhy(a: AccountView): string {
+  if (a.hosts.length === 0) return a.away?.unsure === true ? "not found on the hosts read" : AWAY_WORD;
+  if (a.error === undefined) return "no usage reported now";
+  return a.error.startsWith("access token expired") ? "access token expired" : "could not be read now";
+}
+
+/** The last reading the views quote: the week's, else the tightest window's. */
+function lastRead(a: AccountView): { readonly usedPct: number; readonly window: string; readonly resetsAt?: number; readonly readAt: number } | undefined {
   const w = a.windows.find((x) => x.name === "week") ?? bindingWindow(a.windows);
-  const where = a.away?.unsure === true ? "not found on the hosts read" : AWAY_WORD;
   const readAt = a.away?.readAt;
-  if (w?.usedPct === undefined || readAt === undefined) return `no usage recorded, ${where}`;
-  const reset = w.resetsAt === undefined ? undefined
-    : w.resetsAt > now ? `resets ${dayClock(w.resetsAt, now)} (${inRough(w.resetsAt, now)})`
-    : `should have reset ${dayClock(w.resetsAt, now)}; not read since`;
-  const window = w.name === "week" ? "" : ` (${w.name})`;
-  return [`${usedText(w.usedPct)}${window}, last read ${dayClock(readAt, now)}, ${where}`, reset].filter((x) => x !== undefined).join(" · ");
+  if (w?.usedPct === undefined || readAt === undefined) return undefined;
+  return { usedPct: w.usedPct, window: w.name, ...(w.resetsAt === undefined ? {} : { resetsAt: w.resetsAt }), readAt };
+}
+
+/** "~6h ago". */
+export function agoRough(at: number, now: number): string {
+  return `${roughly(Math.max(0, now - at))} ago`;
+}
+
+/** All there is to say of an account without a live reading: "98% used, last read Tue 15:47 (~6h ago), not signed in ·
+ * resets Thu 02:00 (in ~1d)". Past its reset the old number is said as old, and the new one is not guessed. */
+export function awayLine(a: AccountView, now: number): string {
+  const r = lastRead(a);
+  if (r === undefined) return `never read, ${awayWhy(a)}`;
+  const reset = r.resetsAt === undefined ? undefined
+    : r.resetsAt > now ? `resets ${dayClock(r.resetsAt, now)} (${inRough(r.resetsAt, now)})`
+    : `should have reset ${dayClock(r.resetsAt, now)}; not read since`;
+  const window = r.window === "week" ? "" : ` (${r.window})`;
+  return [`${usedText(r.usedPct)}${window}, last read ${dayClock(r.readAt, now)} (${agoRough(r.readAt, now)}), ${awayWhy(a)}`, reset].filter((x) => x !== undefined).join(" · ");
+}
+
+/** The same where a line has little room: "98% used ~6h ago", "98% used before its reset" once that has passed, or
+ * "never read". */
+export function awayShort(a: AccountView, now: number): string {
+  const r = lastRead(a);
+  if (r === undefined) return "never read";
+  return `${usedText(r.usedPct)} ${r.resetsAt !== undefined && r.resetsAt <= now ? "before its reset" : agoRough(r.readAt, now)}`;
+}
+
+/** Between the two, with the reset: "98% used ~6h ago · resets Thu 02:00". */
+export function awayBrief(a: AccountView, now: number): string {
+  const r = lastRead(a);
+  if (r === undefined) return "never read";
+  const reset = r.resetsAt === undefined ? "" : ` · ${r.resetsAt > now ? "resets" : "should have reset"} ${dayClock(r.resetsAt, now)}`;
+  return `${usedText(r.usedPct)} ${agoRough(r.readAt, now)}${reset}`;
+}
+
+/** " (last read ~6h ago)": said wherever an account is named by an earlier reading. */
+function byLastRead(l: LastRead | undefined, now: number): string {
+  return l === undefined ? "" : l.resetSince === true ? " (not read since its reset)" : ` (last read ${agoRough(l.at, now)})`;
 }
 
 /** ", then bob", or ", then bob once it refills Tue 00:00" when no account is worth going to before that. */
 export function thenWords(r: Facts, now: number): string {
   if (r.next === undefined) return "";
-  return `, then ${r.next}${r.nextAt === undefined ? "" : ` once it ${r.nextFrees === true ? "frees" : "resets"} ${dayClock(r.nextAt, now)}`}`;
+  return `, then ${r.next}${byLastRead(r.nextLastRead, now)}${r.nextAt === undefined ? "" : ` once it ${r.nextFrees === true ? "frees" : "resets"} ${dayClock(r.nextAt, now)}`}`;
 }
 
 /** With no account worth switching to now: which will be first, and when. */
@@ -282,7 +325,18 @@ export function emptyIn(r: Facts, now: number): string | undefined {
 
 /** What all Claude accounts have used together, against their budget: "4 Claude accounts together: 52% used, 44% expected by now". */
 export function togetherUsed(t: ClaudeTogether): string {
-  return `${t.count === 1 ? "the Claude account" : `${String(t.count)} Claude accounts together`}: ${usedText(t.usedPct)}, ${expectedText(t.linePct)}`;
+  return `${t.count === 1 ? "the Claude account" : `${String(t.count)} Claude accounts together`}: ${usedText(t.usedPct)}, ${expectedText(t.linePct)}${togetherProof(t, "not counted")}`;
+}
+
+/** " (2 by their last reading; 1 not read since its reset, not counted)": how much of that is not a reading of now.
+ * `past` says what became of the ones past their reset: the percentage leaves them out, the forecast takes them as unused. */
+function togetherProof(t: ClaudeTogether, past: string): string {
+  const its = (n: number): string => (n === 1 ? "its" : "their");
+  const parts = [
+    t.old === 0 ? undefined : `${String(t.old)} by ${its(t.old)} last reading`,
+    t.resetSince === 0 ? undefined : t.resetSince === t.count ? "not read since the reset" : `${String(t.resetSince)} not read since ${its(t.resetSince)} reset, ${past}`,
+  ].filter((x) => x !== undefined);
+  return parts.length === 0 ? "" : ` (${parts.join("; ")})`;
 }
 
 /** How long they last together, against their refills. The slower and the faster end of the range decide how sure it is. */
@@ -298,7 +352,7 @@ export function togetherLasts(t: ClaudeTogether, now: number): string {
 
 /** The tooltip's shorter line: how long they last, without what they have used. */
 export function togetherShort(t: ClaudeTogether, now: number): string {
-  return `${String(t.count)} Claude accounts: ${togetherLasts(t, now)}`;
+  return `${String(t.count)} Claude accounts${togetherProof(t, "taken as unused")}: ${togetherLasts(t, now)}`;
 }
 
 export function togetherLine(t: ClaudeTogether, now: number): string {

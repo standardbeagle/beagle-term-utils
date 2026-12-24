@@ -1,8 +1,8 @@
 // Every AI account the fleet is signed in to, once each, with how much of each usage window is left.
 
-import { type Away, awayAccounts } from "./away.ts";
+import { asReported, type Away, byName, isDeclared, withLastRead } from "./away.ts";
 import { type Burn, burnOf, type Sample } from "./burn.ts";
-import { BLOCKING_WINDOW, type ClaudeForecast, type Estimate, forecastClaude, type ForecastOptions, orderRank } from "./forecast.ts";
+import { BLOCKING_WINDOW, type ClaudeForecast, type Estimate, forecastClaude, type ForecastOptions, type LastRead, orderRank } from "./forecast.ts";
 import type { Account, ProbeResult, Tool, UsageWindow } from "./probe.ts";
 
 export interface HostProbe {
@@ -25,7 +25,9 @@ export interface AccountView extends Account {
   readonly use?: AccountUse;
   /** A Claude account's place in the user's order (config claudeOrder), when it names it. */
   readonly rank?: number;
-  /** No host reported it this time: `windows` hold what was last read (away.ts). */
+  /** Named in config claudeAccounts: every surface lists it, whatever became of its sign-ins. */
+  readonly declared?: true;
+  /** No live reading this time: `windows` hold what was last read (away.ts). */
   readonly away?: Away;
 }
 
@@ -38,7 +40,7 @@ export interface AccountUse {
   /** In use: when it runs empty, if that is before it refills. */
   readonly emptyAt?: Estimate;
   /** In use: the account to go to after it, by id and name. */
-  readonly next?: { readonly id: string; readonly label?: string };
+  readonly next?: { readonly id: string; readonly label?: string; readonly lastRead?: LastRead };
   /** In use, with no account worth going to: the first that will be, and when (`at`). */
   readonly nextFrom?: { readonly id: string; readonly label?: string; readonly at: number; readonly frees?: boolean };
   /** What will be left when it refills, by the forecast for all accounts. */
@@ -184,7 +186,7 @@ function useOf(a: AccountView, f: ClaudeForecast): AccountUse | undefined {
     now: true,
     pctPerHour: f.nearPctPerHour,
     ...(f.emptyAt === undefined ? {} : { emptyAt: f.emptyAt }),
-    ...(next === undefined ? {} : { next: { id: next.id, ...(next.label === undefined ? {} : { label: next.label }) } }),
+    ...(next === undefined ? {} : { next: { id: next.id, ...(next.label === undefined ? {} : { label: next.label }), ...(next.lastRead === undefined ? {} : { lastRead: next.lastRead }) } }),
     ...(from === undefined || f.nextFrom === undefined ? {} : { nextFrom: { id: from.id, ...(from.label === undefined ? {} : { label: from.label }), at: f.nextFrom.at, ...(f.nextFrom.frees === true ? { frees: true } : {}) } }),
     ...unused,
   };
@@ -199,8 +201,9 @@ function blockOf(a: AccountView): { blockedUntil?: number } {
 /** The model with what the recorded readings say about the time ahead: for the Claude accounts one forecast together
  * (forecast.ts), for every other account the burn on its binding window (burn.ts). */
 export function withBurn(m: UsageModel, samples: readonly Sample[], now: number, opts: ForecastOptions = {}): UsageModel {
-  const present = m.accounts.filter((a) => a.away === undefined);
-  const all = [...present, ...awayAccounts(present, samples, opts.known ?? new Map(), now, m.hostErrors.length > 0)];
+  const present = asReported(m.accounts).map((a) => byName(a, opts.known ?? new Map()));
+  const declared = opts.declared ?? [];
+  const all = withLastRead(present, samples, opts.known ?? new Map(), now, m.hostErrors.length > 0, declared);
   const current = present.filter((a) => a.tool === "claude").map((a) => {
     const w = a.error === undefined ? a.windows.find((x) => x.name === "week") : undefined;
     return { id: a.id, label: a.label, ...(w?.usedPct === undefined ? {} : { usedPct: w.usedPct }), ...(w?.resetsAt === undefined ? {} : { resetsAt: w.resetsAt }), ...blockOf(a) };
@@ -211,9 +214,9 @@ export function withBurn(m: UsageModel, samples: readonly Sample[], now: number,
     ...model,
     ...(claude === undefined ? {} : { claude }),
     accounts: all.map((a) => {
-      const { burn: _burn, use: _use, rank: _rank, ...read } = a;
+      const { burn: _burn, use: _use, rank: _rank, declared: _declared, ...read } = a;
       const rank = a.tool === "claude" ? orderRank(opts.order ?? [], a.label) : undefined;
-      const rest = { ...read, ...(rank === undefined ? {} : { rank }) };
+      const rest = { ...read, ...(rank === undefined ? {} : { rank }), ...(isDeclared(a, declared) ? { declared: true as const } : {}) };
       if (a.binding === undefined || a.error !== undefined) return rest;
       const use = a.tool === "claude" && claude !== undefined ? useOf(a, claude) : undefined;
       const window = a.binding.name;

@@ -35,7 +35,7 @@ function view(now: number = NOW, hostDown = false): UsageModel {
   const known = new Map([[`claude:${GONE}`, "erin@example.com"], ["claude:22222222-0000-4000-8000-000000000003", "frank@example.com"], ["claude:dana", "dana@example.com"]]);
   return withBurn(m, read, now, { known });
 }
-const GONE_LINE = /98% used, last read .{3} \d\d:\d\d, not signed in · resets .{3} \d\d:\d\d \(in ~10h\)/;
+const GONE_LINE = /98% used, last read .{3} \d\d:\d\d \(~25h ago\), not signed in · resets .{3} \d\d:\d\d \(in ~10h\)/;
 const away = (m: UsageModel): string[] => m.accounts.filter((a) => a.away !== undefined).map((a) => a.label).sort();
 
 test("every remembered account is listed, signed in or not; a token's hash is not an account", () => {
@@ -61,10 +61,10 @@ test("every view says a signed-out account's last reading, when it was read and 
     // The panel's times are elements the page makes the reader's own.
     assert.match(text.replaceAll(/<\/?time[^>]*>/g, ""), GONE_LINE, name);
     // The tooltip says the two read last and counts the rest.
-    assert.match(text, name === "tooltip" ? /\+2 more not signed in/ : /frank/, name);
-    if (name !== "tooltip") assert.match(text, /no usage recorded/, name);
+    assert.match(text, name === "tooltip" ? /\+2 more without a live reading/ : /frank/, name);
+    if (name !== "tooltip") assert.match(text, /never read, not signed in/, name);
   }
-  assert.match(statusText(m, NOW, 200), /erin not signed in/);
+  assert.match(statusText(m, NOW, 200), /erin 98% used ~25h ago/);
 });
 
 test("past its refill it is said to have refilled unread, never 0 %", () => {
@@ -83,7 +83,7 @@ test("a signed-out account is never picked, paced or alerted about", () => {
   assert.doesNotMatch(JSON.stringify(usageAlerts(m, NOW, 90)), /erin/);
   const dir = mkdtempSync(join(tmpdir(), "away-"));
   try {
-    assert.deepEqual([...recordNames(m, join(dir, "names.json")).values()], ["dana@example.com"], "only what a host reported is recorded");
+    assert.deepEqual([...recordNames(m, [], join(dir, "names.json")).values()], ["dana@example.com"], "only what a host reported is recorded");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -118,6 +118,6 @@ test("many signed-out accounts do not push the tooltip past its bound", () => {
   const m = withBurn(buildModel([probe("hub", [acct({ id: "claude:dana", windows: [week(40, "2026-12-26T11:00:00Z")] })])], NOW, "hub"), [], NOW, { known });
   const text = statusTooltip(m, NOW);
   assert.ok(text.length <= 500, String(text.length));
-  assert.match(text, /\+7 more not signed in/);
+  assert.match(text, /\+7 more without a live reading/);
   assert.match(text, /as of /);
 });

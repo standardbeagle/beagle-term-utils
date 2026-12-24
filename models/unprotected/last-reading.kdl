@@ -1,0 +1,65 @@
+// What ai-usage shows of one account it has read before (src/ai-usage/away.ts withLastRead, samples.ts prune).
+//
+//   Live       the last refresh read it: its number is one of now
+//   Stale      it is signed in, but the last refresh got no number: its access token has expired, the read was refused or
+//              failed. The stored reading is shown, with its age and the reason
+//   Out        signed in on no host that was read: the same, "not signed in"
+//   ResetSince as Stale or Out, and its reset has passed since the last reading: "should have reset ...; not read since"
+//
+// `shown` is 1 while a number is on screen, `asNow` 1 while it is presented as a reading of now, `stored` 1 while the
+// reading is in the record. Checked only: the rule is unit-tested in away.test.ts.
+// UNPROTECTED: the old rule, where a failed read left only "usage unknown",
+// and the cap could take the last reading of an account signed out of. check must fail.
+model "last-reading"
+fixture "one-known-account"
+actor "timer" role="timer"
+
+machine "Account" {
+    state "Live" initial=#true terminal=#true observe="its number, as read now"
+    state "Stale" terminal=#true observe="N% used, last read <when> (~age), access token expired | could not be read now"
+    state "Out" terminal=#true observe="N% used, last read <when> (~age), not signed in"
+    state "ResetSince" terminal=#true observe="N% used, last read ... should have reset <when>; not read since"
+
+    field "shown" type="int" initial="1" observe="a number is shown"
+    field "asNow" type="int" initial="1" observe="it is presented as a reading of now"
+    field "stored" type="int" initial="1" observe="the last reading is in the record"
+
+    instance "a" initial="Live"
+
+    action "readOk" environment=#true description="a refresh reads it" {
+        move from="Live" to="Live"
+        move from="Stale" to="Live" { set "shown" "1"; set "asNow" "1"; set "stored" "1"; }
+        move from="Out" to="Live" { set "shown" "1"; set "asNow" "1"; set "stored" "1"; }
+        move from="ResetSince" to="Live" { set "shown" "1"; set "asNow" "1"; set "stored" "1"; }
+        roles "timer"
+    }
+    action "readFails" environment=#true description="its token has expired, or the read is refused" {
+        move from="Live" to="Stale" { set "shown" "0"; set "asNow" "0"; }
+        roles "timer"
+    }
+    action "signedInExpired" environment=#true description="a host is signed in to it again, but its token has expired" {
+        move from="Out" to="Stale" { set "shown" "0"; }
+        roles "timer"
+    }
+    action "signedOut" environment=#true description="no host is signed in to it any more" {
+        move from="Live" to="Out" { set "asNow" "0"; }
+        move from="Stale" to="Out" { set "shown" "1"; }
+        roles "timer"
+    }
+    action "resetPasses" environment=#true description="the reset time of the last reading passes unread" {
+        move from="Stale" to="ResetSince"
+        move from="Out" to="ResetSince"
+        roles "timer"
+    }
+    action "prune" environment=#true description="the record is thinned and capped" {
+        move from="Live" to="Live"
+        move from="Stale" to="Stale"
+        move from="Out" to="Out" { set "stored" "0"; set "shown" "0"; }
+        move from="ResetSince" to="ResetSince"
+        roles "timer"
+    }
+}
+
+invariant "a-stored-reading-is-shown" "not (a.stored == 1) or a.shown == 1"
+invariant "never-an-old-one-as-now" "a in (Live) or a.asNow == 0"
+invariant "the-last-reading-is-kept" "a.stored == 1"

@@ -49,6 +49,13 @@ export interface Estimate {
   readonly to?: number;
 }
 
+/** An account counted by an earlier reading: this view has no live one. */
+export interface LastRead {
+  readonly at: number;
+  /** Its week has reset since, so what it has used in the new one is not known; it is played as unused. */
+  readonly resetSince?: true;
+}
+
 /** One Claude account's week, as the forecast counts it. */
 export interface PoolAccount {
   readonly id: string;
@@ -62,6 +69,7 @@ export interface PoolAccount {
   readonly rank?: number;
   /** A shorter limit (5 h) is full: nothing can run on it until then, whatever its week has left. */
   readonly blockedUntil?: number;
+  readonly lastRead?: LastRead;
 }
 
 export interface ClaudeForecast {
@@ -266,6 +274,8 @@ export interface ForecastOptions {
   readonly order?: readonly string[];
   /** Names of accounts that are signed in nowhere now, from earlier views. */
   readonly known?: ReadonlyMap<string, string>;
+  /** Config claudeAccounts: the accounts always listed (away.ts). */
+  readonly declared?: readonly string[];
   /** Some host was not read: an account missing from `current` may still be signed in there. */
   readonly partial?: boolean;
 }
@@ -306,9 +316,11 @@ export function forecastClaude(samples: readonly Sample[], current: readonly Cur
     const last = byId.get(id)?.at(-1);
     let usedPct = c?.usedPct;
     let resetsAt = c?.resetsAt;
+    let lastRead: LastRead | undefined;
     if (usedPct === undefined || resetsAt === undefined) {
       if (last?.resetsAt === undefined || now - last.at > FORGET_MS) continue;
       ({ usedPct, resetsAt } = { usedPct: last.usedPct, resetsAt: last.resetsAt });
+      lastRead = { at: last.at, ...(last.resetsAt <= now ? { resetSince: true } : {}) };
     }
     // Not read since it refilled: nothing used in the week it is in now.
     if (resetsAt <= now) {
@@ -324,6 +336,7 @@ export function forecastClaude(samples: readonly Sample[], current: readonly Cur
       id, ...(label === undefined ? {} : { label }), usedPct: Math.max(0, Math.min(100, usedPct)), resetsAt, signedIn: c !== undefined,
       ...(place === undefined ? {} : { rank: place }),
       ...(blockedUntil === undefined || blockedUntil <= now ? {} : { blockedUntil }),
+      ...(lastRead === undefined ? {} : { lastRead }),
     });
   }
   if (accounts.length === 0) return undefined;

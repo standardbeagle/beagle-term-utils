@@ -20,7 +20,7 @@ import { dayClockZone } from "../lib/formats.ts";
 import { TOOL_NAME, TOOL_ORDER, type UsageModel } from "./model.ts";
 import { claudeTogether, paceReport } from "./pace.ts";
 import { ICON, PROVIDER, textWidth } from "./status-line.ts";
-import { blockedWords, leadOf, LEGEND, ordered, pickState, type Reading, rateWords, roomText, shortName, togetherShort, usedLine, whenLine, whenShort } from "./words.ts";
+import { awayBrief, blockedWords, leadOf, LEGEND, ordered, pickState, type Reading, rateWords, roomText, shortName, togetherShort, usedLine, whenLine, whenShort } from "./words.ts";
 
 export const WRAP = 72;
 /** The daemon's tooltip bound (StatusItemText.MaxTitleChars), in UTF-16 units as both sides count. */
@@ -68,8 +68,8 @@ export function leadBlock(r: Reading, now: number, here: string | undefined): st
 export function otherParts(r: Reading, now: number, next = false): { who: string; what: string } {
   const a = r.account;
   const who = `${ICON[a.tool]} ${PROVIDER[a.tool]} ${shortName(a.label)}${next ? " (use next)" : ""}`;
-  if (r.error !== undefined) return { who, what: "not read" };
   if (r.away !== undefined) return { who, what: r.away };
+  if (r.error !== undefined) return { who, what: "not read" };
   if (r.usedPct === undefined) return { who, what: "no usage reported" };
   const window = r.pace === undefined && r.window !== undefined ? ` (${r.window})` : "";
   const room = next ? roomText(r.usedPct) : "";
@@ -92,40 +92,76 @@ export function othersOf(m: UsageModel, now: number, lead: Reading | undefined):
   return [...(first === undefined ? [] : [{ r: first, next: true }]), ...rest.filter((r) => r !== first).map((r) => ({ r, next: false }))];
 }
 
+/** The accounts always listed (config claudeAccounts) before the others, the order kept otherwise. */
+export function declaredFirst<T extends { readonly r: Reading }>(rows: readonly T[]): T[] {
+  return [...rows.filter(({ r }) => r.account.declared === true), ...rows.filter(({ r }) => r.account.declared !== true)];
+}
+
+/** How much of the tooltip is said: what makes it shorter, least missed first, until it fits. */
+interface Room {
+  /** Other accounts left out, from the end; the ones always listed never are. */
+  readonly drop: number;
+  /** Then even those left out, from the end and the ones without a live reading first: only for what cannot fit otherwise. */
+  readonly cut?: number;
+  /** Hosts not read by count, not by name. */
+  readonly hostCount?: boolean;
+  /** Accounts without a live reading said, beside the ones always listed. */
+  readonly away: number;
+  /** Their short form: "97% used ~6h ago · resets Fri 06:00". */
+  readonly brief: boolean;
+  readonly together: boolean;
+  readonly legend: boolean;
+}
+
 export function statusTooltip(m: UsageModel, now: number, max: number = MAX_TITLE): string {
   const lead = leadOf(m, now);
-  const others0 = othersOf(m, now, lead);
-  const rest = others0.filter(({ r }) => r.away === undefined);
-  // The accounts signed in nowhere are not among the rows cut to fit: they are what is otherwise missed.
-  // The last read first; at most two are said, the rest counted.
-  const away = others0.filter(({ r }) => r.away !== undefined)
-    .sort((a, b) => (b.r.account.away?.readAt ?? 0) - (a.r.account.away?.readAt ?? 0)).map(({ r }) => otherLine(r, now));
-  const paced = (lead?.pace !== undefined ? 1 : 0) + rest.filter(({ r }) => r.pace !== undefined && r.usedPct !== undefined).length > 0;
-  const notRead = m.hostErrors.length === 0 ? "" : ` · ${m.hostErrors.map((e) => e.host).join(", ")} not read`;
+  const all = othersOf(m, now, lead);
+  const rest = all.filter(({ r }) => r.away === undefined);
+  const always = ({ r }: { readonly r: Reading }): boolean => r.account.declared === true;
+  // Rows cut to fit are counted, but the accounts without a live reading are what is otherwise missed: the last read
+  // first, and at most two are said beside the ones always listed.
+  const away = declaredFirst(all.filter(({ r }) => r.away !== undefined).sort((a, b) => (b.r.account.away?.readAt ?? 0) - (a.r.account.away?.readAt ?? 0)));
+  const declaredAway = away.filter(always).length;
+  const paced = lead?.pace !== undefined || rest.some(({ r }) => r.pace !== undefined && r.usedPct !== undefined);
+  const failed = m.hostErrors.length;
+  const notRead = (count: boolean): string =>
+    failed === 0 ? "" : ` · ${count ? `${String(failed)} host${failed === 1 ? "" : "s"}` : m.hostErrors.map((e) => e.host).join(", ")} not read`;
   const together = claudeTogether(m, now);
-  const more = (left: number): string => (left > 0 ? ` · +${String(left)} more in the table` : "");
-  const tail = (left: number): string[] => [...(together === undefined || together.count < 2 ? [] : [togetherShort(together, now)]), ...(paced ? [LEGEND] : []), `as of ${dayClockZone(m.at, now)}${notRead}${more(left)}`];
   const head = lead === undefined ? ["No account read"] : leadBlock(lead, now, m.here);
-  const others = rest.map(({ r, next }) => otherLine(r, now, next));
-  const render = (n: number, k: number): string => {
-    const shown = others.slice(0, n);
+  const render = (room: Room): string => {
+    let left = room.drop;
+    const cutAway = Math.min(room.cut ?? 0, declaredAway);
+    let cutLive = (room.cut ?? 0) - cutAway;
+    const shown = [...rest].reverse().filter((x) => (always(x) ? cutLive-- <= 0 : left-- <= 0)).reverse();
     const blocks = [head.flatMap((l) => wrap(l)).join("\n")];
-    if (shown.length > 0) blocks.push(["Other accounts", ...shown.flatMap((l) => wrap(l))].join("\n"));
-    const said = away.slice(0, k);
-    if (away.length > k) said.push(`+${String(away.length - k)} more not signed in`);
+    if (shown.length > 0) blocks.push(["Other accounts", ...shown.flatMap(({ r, next }) => wrap(otherLine(r, now, next)))].join("\n"));
+    const awaySaid = declaredAway - cutAway + room.away;
+    const said = away.slice(0, awaySaid).map(({ r }) => (room.brief ? `${otherParts(r, now).who} · ${awayBrief(r.account, now)}` : otherLine(r, now)));
+    if (away.length > awaySaid) said.push(`+${String(away.length - awaySaid)} more without a live reading`);
     if (said.length > 0) blocks.push(said.flatMap((l) => wrap(l)).join("\n"));
-    const t = tail(others.length - n);
-    if (t.length > 0) blocks.push(t.flatMap((l) => wrap(l)).join("\n"));
+    const cut = rest.length - shown.length;
+    blocks.push([
+      ...(room.together && together !== undefined && together.count >= 2 ? [togetherShort(together, now)] : []),
+      ...(room.legend && paced ? [LEGEND] : []),
+      `as of ${dayClockZone(m.at, now)}${notRead(room.hostCount === true)}${cut > 0 ? ` · +${String(cut)} more in the table` : ""}`,
+    ].flatMap((l) => wrap(l)).join("\n"));
     return blocks.join("\n\n");
   };
-  const most = Math.min(away.length, 2);
-  for (let n = others.length; n > 0; n--) {
-    const t = render(n, most);
-    if (t.length <= max) return t;
+  const droppable = rest.filter((x) => !always(x)).length;
+  const most = Math.min(away.length - declaredAway, 2);
+  const rooms: Room[] = [];
+  for (let drop = 0; drop <= droppable; drop++) {
+    for (const brief of declaredAway > 0 ? [false, true] : [false]) rooms.push({ drop, away: most, brief, together: true, legend: true });
   }
-  for (let k = most; k > 0; k--) {
-    const t = render(0, k);
-    if (t.length <= max) return t;
+  const least = { drop: droppable, brief: declaredAway > 0 };
+  for (let k = most - 1; k >= 0; k--) rooms.push({ ...least, away: k, together: true, legend: true });
+  rooms.push({ ...least, away: 0, together: true, legend: false }, { ...least, away: 0, together: false, legend: false });
+  const bare = { ...least, away: 0, together: false, legend: false, hostCount: true };
+  for (let cut = 0; cut <= all.length - droppable; cut++) rooms.push({ ...bare, cut });
+  let text = "";
+  for (const room of rooms) {
+    text = render(room);
+    if (text.length <= max) return text;
   }
-  return render(0, 0);
+  return `${text.slice(0, max - 1)}…`;
 }
