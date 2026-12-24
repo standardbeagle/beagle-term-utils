@@ -277,17 +277,22 @@ export function lastRunFailed(show: string): boolean {
   return result !== undefined && result !== "" && result !== "success";
 }
 
+/** What keeps the watcher, in words: the add-on only where it is registered and on. A BeagleTerm that has add-ons, but not
+ * this one, leaves it to the timer installed before. */
+export function keeperWords(addon: { readonly on: boolean } | undefined, timer: boolean, failed: boolean): string {
+  if (addon?.on === true) return "a BeagleTerm add-on";
+  if (failed) return `nothing: the last run of ${UNIT}.timer failed (journalctl --user -u ${UNIT}.service)`;
+  return timer ? `the systemd user timer ${UNIT}.timer` : "nothing (ai-usage service install)";
+}
+
 async function check(out: (s: string) => void): Promise<number> {
-  const addon = await addonsAvailable();
-  const timer = !addon && existsSync(join(unitDir(), `${UNIT}.timer`));
+  const addon = await addonsAvailable() ? addonIn(await bctlJson(["addon", "list", "--json"])) : undefined;
+  const timer = addon?.on !== true && existsSync(join(unitDir(), `${UNIT}.timer`));
   const failed = timer && lastRunFailed((await run("systemctl", ["--user", "show", "-p", "Result", `${UNIT}.service`], { timeoutMs: 30_000 })).stdout);
-  const keeper = addon ? "a BeagleTerm add-on"
-    : failed ? `nothing: the last run of ${UNIT}.timer failed (journalctl --user -u ${UNIT}.service)`
-    : timer ? `the systemd user timer ${UNIT}.timer` : "nothing (ai-usage service install)";
   const view = serverView(await bctlJson(["op", "list"]), await bctlJson(["status", "list", "--json"]));
   const owner = view?.itemOwnerOp;
   const running = view !== undefined && owner !== undefined && view.running.has(owner);
-  out(`${running ? "running" : "not running"} · kept by ${keeper}`);
+  out(`${running ? "running" : "not running"} · kept by ${keeperWords(addon, timer, failed)}`);
   return running && !failed ? 0 : 1;
 }
 
