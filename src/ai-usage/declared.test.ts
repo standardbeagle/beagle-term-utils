@@ -196,7 +196,7 @@ test("without any live Claude reading nothing is said about room, and another to
   const m = view([probe("hub", [])]);
   assert.match(paceText(paceReport(m, NOW), (x) => x), /^not known: no Claude account has a live reading/);
   assert.match(plain(renderPanel(m, NOW).value), /No Claude account has a live reading/);
-  const agy = acct({ tool: "agy", id: "agy:erin@example.com", label: "erin@example.com", windows: [{ name: "Pool A", usedPct: 40, resetsAt: "2026-12-24T16:00:00Z" }] });
+  const agy = acct({ tool: "agy", id: "agy:erin@example.com", label: "erin@example.com", windows: [{ name: "Pool A", usedPct: 40, resetsAt: Date.parse("2026-12-24T16:00:00Z") }] });
   const other = view([probe("hub", [agy])], NOW, []);
   for (const w of [NARROW, NORMAL]) assert.match(statusText(other, NOW, w), /40%/);
 });
