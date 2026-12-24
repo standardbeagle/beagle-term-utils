@@ -40,3 +40,14 @@ test("--status-width: with --status only, presets or characters, normal by defau
   assert.ok(parseViewArgs(["--status-width", "wide"], 300) instanceof Error, "without --status");
   assert.ok(parseViewArgs(["--status", "--status-width", "huge"], 300) instanceof Error);
 });
+
+test("--json --max-age takes seconds, and goes only with --json", () => {
+  const a = parseViewArgs(["--json", "--max-age", "300"], 300);
+  assert.ok(!(a instanceof Error));
+  assert.equal(a.maxAgeS, 300);
+  const plain = parseViewArgs(["--json"], 300);
+  assert.ok(!(plain instanceof Error));
+  assert.equal(plain.maxAgeS, undefined);
+  assert.ok(parseViewArgs(["--max-age", "300"], 300) instanceof Error, "without --json");
+  for (const bad of ["-1", "", "soon"]) assert.ok(parseViewArgs(["--json", `--max-age=${bad}`], 300) instanceof Error, bad);
+});

@@ -1,7 +1,7 @@
 // One command-line shape for every view:
 //   <cmd>              print the view; inside BeagleTerm also show it as a panel above this terminal (a snapshot)
 //   <cmd> --watch [s]  keep it up to date every s seconds; r refreshes now, q or Ctrl-C stops
-//   <cmd> --json       the model as JSON, for scripts and agents
+//   <cmd> --json       the model as JSON, for scripts and agents; --max-age <s>: the latest one when it is that young
 //   <cmd> --no-panel   text only, even inside BeagleTerm
 //   <cmd> --pin        a one-line summary pinned above the terminal instead of the panel (pin.ts)
 //   <cmd> --status     the same line as an item in BeagleTerm's status bar, kept up to date (status.ts); implies
@@ -93,6 +93,8 @@ export interface ActionOutcome<M> {
 
 export interface ViewArgs {
   readonly json: boolean;
+  /** --json: the latest collection does when it is at most this many seconds old; always a new one when absent. */
+  readonly maxAgeS: number | undefined;
   readonly panel: boolean;
   /** Pin a one-line summary instead of showing the panel. */
   readonly pin: boolean;
@@ -115,6 +117,7 @@ export function parseViewArgs(argv: readonly string[], defaultIntervalS: number)
       args: [...argv],
       options: {
         json: { type: "boolean", default: false },
+        "max-age": { type: "string" },
         "no-panel": { type: "boolean", default: false },
         pin: { type: "boolean", default: false },
         status: { type: "boolean", default: false },
@@ -140,6 +143,14 @@ export function parseViewArgs(argv: readonly string[], defaultIntervalS: number)
   if (parsed.values.open && (parsed.values.status || parsed.values.pin || parsed.values.json)) {
     return new Error("--open is the full view; it does not go with --status, --pin or --json");
   }
+  let maxAgeS: number | undefined;
+  if (parsed.values["max-age"] !== undefined) {
+    if (!parsed.values.json) return new Error("--max-age goes with --json");
+    maxAgeS = Number(parsed.values["max-age"]);
+    if (parsed.values["max-age"].trim() === "" || !Number.isFinite(maxAgeS) || maxAgeS < 0) {
+      return new Error("--max-age takes a number of seconds");
+    }
+  }
   let watchS: number | undefined;
   // A status item is dropped when its process exits, so a one-shot --status would vanish at once: it watches.
   // --open too: a snapshot's panel goes when its process exits, which is how a click's view used to vanish.
@@ -163,6 +174,7 @@ export function parseViewArgs(argv: readonly string[], defaultIntervalS: number)
   }
   return {
     json: parsed.values.json,
+    maxAgeS,
     panel: !parsed.values["no-panel"],
     pin: parsed.values.pin,
     status: parsed.values.status,
@@ -272,7 +284,9 @@ export async function runView<M>(spec: ViewSpec<M>, argv: readonly string[]): Pr
     return model;
   };
   if (parsed.json) {
-    process.stdout.write(`${JSON.stringify(await collect(), null, 2)}\n`);
+    const last = parsed.maxAgeS === undefined || spec.latest === undefined ? undefined : readLatest(file, (v) => spec.latest?.parse(v));
+    const recent = last !== undefined && Date.now() - last.at <= (parsed.maxAgeS ?? 0) * 1000 ? last.model : undefined;
+    process.stdout.write(`${JSON.stringify(recent ?? await collect(), null, 2)}\n`);
     return 0;
   }
   const args = await resolveStatus(parsed, spec.name);

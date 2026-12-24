@@ -122,7 +122,8 @@ Every command takes the same flags:
 ```
 <cmd>              print; inside BeagleTerm also show the panel (a snapshot, marked as one)
 <cmd> --watch [s]  keep it up to date (fleet-queue every 15 s, ai-usage every 300 s by default)
-<cmd> --json       the model as JSON, for scripts and agents
+<cmd> --json       the model as JSON, for scripts and agents; with --max-age <s> the latest reading when it is at most
+                   s seconds old, else a new one
 <cmd> --no-panel   text only
 <cmd> --pin        one line pinned above the terminal instead of the panel
 <cmd> --status     the same line in BeagleTerm's status bar, kept up to date (watches; --watch [s] sets how often)
