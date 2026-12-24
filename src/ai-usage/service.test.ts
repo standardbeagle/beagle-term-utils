@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { findBeaglectl } from "../lib/beaglectl.ts";
-import { addonIn, decide, lastRunFailed, leftovers, serverView, startArgs, timerUnits } from "./service.ts";
+import { addonIn, keeperWords, decide, lastRunFailed, leftovers, serverView, startArgs, timerUnits } from "./service.ts";
 
 const view = (running: string[], owner?: string, daemon = "d1") => ({ daemonInstanceId: daemon, running: new Set(running), itemOwnerOp: owner, itemOwnerOps: owner === undefined ? [] : [owner] });
 
@@ -106,4 +106,13 @@ test("a timer whose last run failed keeps nothing; one that has not run yet has 
   assert.equal(lastRunFailed("Result=exit-code\n"), true);
   assert.equal(lastRunFailed("Result=success\n"), false);
   assert.equal(lastRunFailed(""), false);
+});
+
+test("check names the add-on only where it is registered and on, else the timer, and a failed timer as nothing", () => {
+  assert.match(keeperWords({ on: true }, false, false), /add-on/);
+  for (const addon of [undefined, addonIn({ addons: [] }), { on: false }]) {
+    assert.match(keeperWords(addon, true, false), /^the systemd user timer/);
+    assert.match(keeperWords(addon, true, true), /^nothing: the last run/);
+    assert.match(keeperWords(addon, false, false), /^nothing \(ai-usage service install\)/);
+  }
 });
