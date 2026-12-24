@@ -103,10 +103,18 @@ With `claudeOrder` set, it takes the first of those in your order instead of the
 empty account (90 % used or more) when another open one has at least 20 points more left. When that leaves
 only accounts over their pace, it takes the roomier one and says so.
 
-## Accounts signed in nowhere
+## Accounts without a live reading
 
-An account seen before stays listed when no host is signed in to it, in every view and in `--json` (`away` on the
-account): what was last read, when, and when it resets, `98% used, last read Tue 15:47, not signed in · resets Thu
+An account whose access token has expired, or whose read failed, shows what was last read of it with the reason:
+`97% used, last read Wed 15:18 (~6h ago), access token expired · resets Fri 06:00 (in ~1d)`. The accounts named in
+`claudeAccounts` (config) are listed in every view even when nothing was ever read of them (`never read, not signed
+in`). An earlier reading is never taken for one of now: such an account is not picked, its alert neither goes up nor
+comes down, the estimate for all accounts together says how many it counts by their last reading, and one that has
+reset since it was last read is left out of the used figure. `models/last-reading.kdl` is that rule as a state model;
+`models/unprotected/last-reading.kdl` is the old one, where a failed read hid the stored number, and it must fail.
+
+An account seen before also stays listed when no host is signed in to it, in every view and in `--json` (`away` on the
+account): what was last read, when, and when it resets, `98% used, last read Tue 15:47 (~8h ago), not signed in · resets Thu
 02:00 (in ~1d)`. After that reset it says `should have reset ...; not read since`, never 0 %. While a host cannot be
 read it says `not found on the hosts read` instead. It is never picked or alerted about. `src/ai-usage/away.ts` decides
 which these are: Claude and Codex accounts with their own id, and agy accounts with an address; an id made from a

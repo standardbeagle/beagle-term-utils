@@ -62,8 +62,9 @@ export async function collect(): Promise<UsageModel> {
  * time ahead, and record that estimate too (estimates.ts). */
 function withRecord(m: UsageModel): UsageModel {
   const samples = recordSamples(samplesOf(m), m.at);
-  const known = recordNames(m);
-  const out = withBurn(m, samples, m.at, { order: readConfig().claudeOrder, known });
+  const { claudeOrder: order, claudeAccounts: declared } = readConfig();
+  const known = recordNames(m, declared);
+  const out = withBurn(m, samples, m.at, { order, declared, known });
   recordEstimates(out.claude, samples, m.at);
   return out;
 }
@@ -83,5 +84,6 @@ export async function recheck(host: string): Promise<UsageModel | Error> {
   }
   // Not recorded: the other hosts' answers are the last round's, and stamping them now would flatten their rates.
   const m = buildModel(dropDuplicateHosts(last.here, last.there), Date.now(), hereHost(last.here, last.there));
-  return withBurn(m, readSamples(), m.at, { order: readConfig().claudeOrder, known: readNames() });
+  const { claudeOrder: order, claudeAccounts: declared } = readConfig();
+  return withBurn(m, readSamples(), m.at, { order, declared, known: readNames() });
 }

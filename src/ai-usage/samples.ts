@@ -5,7 +5,7 @@
 //   ~/.local/state/fleet-views/ai-usage-samples.jsonl   (XDG_STATE_HOME respected), one Sample per line
 //
 // Bounded: readings older than KEEP_MS go; past FULL_MS only the first reading per account, window and hour stays
-// (about 3 MB for a month of 10 accounts read every 5 minutes); never more than MAX_LINES. Each collection reads the
+// (about 3 MB for a month of 10 accounts read every 5 minutes); never more than MAX_LINES beside each window's last reading. Each collection reads the
 // file, adds its readings and writes it back atomically. Two writers at once can lose one's readings, never the file.
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -69,7 +69,9 @@ export function prune(samples: readonly Sample[], now: number): Sample[] {
     seen.add(key);
     return true;
   });
-  return kept.length > MAX_LINES ? kept.slice(kept.length - MAX_LINES) : kept;
+  // The cap takes the oldest, but never an account's last reading: failed reads add none, so nothing would replace it.
+  let over = kept.length - MAX_LINES;
+  return over <= 0 ? kept : kept.filter((s) => newest.has(s) || over-- <= 0).slice(-MAX_LINES);
 }
 
 /** A record's text, "" before there is one. Any other failure throws: taken for "empty", it would be written back so. */

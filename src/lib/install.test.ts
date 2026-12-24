@@ -20,9 +20,18 @@ test("install.sh --force sets its own settings, keeps the others, and leaves a f
     writeFileSync(file, JSON.stringify({ machines: "/m/old.txt", partTime: ["box1"], claudeOrder: ["bob", "alice"] }));
     assert.equal(install("--part-time", "box4", "--force"), 0);
     assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { machines: "/m/new.txt", partTime: ["box4"], claudeOrder: ["bob", "alice"] });
+    assert.equal(install("--claude-accounts", "alice@ bob@", "--force"), 0);
+    assert.equal(install("--force"), 0);
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { machines: "/m/new.txt", claudeOrder: ["bob", "alice"], claudeAccounts: ["alice@", "bob@"] }, "kept when not given");
     writeFileSync(file, "{ not json");
     assert.equal(install("--force"), 1);
     assert.equal(readFileSync(file, "utf8"), "{ not json");
+    rmSync(file);
+    const plain = spawnSync("bash", [INSTALL, "--claude-accounts", "alice@"], {
+      env: { ...process.env, HOME: home, BIN: join(home, "bin"), XDG_CONFIG_HOME: join(home, "config"), XDG_CACHE_HOME: join(home, "cache"), BEAGLE_PLUGINS_DIR: join(home, "plugins") },
+    });
+    assert.equal(plain.status, 0);
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { claudeAccounts: ["alice@"] }, "without a machines list: this host's own sign-ins");
   } finally {
     rmSync(home, { recursive: true });
   }

@@ -131,7 +131,7 @@ function errText(e: unknown): string {
 
 const expired = (tool: string, atMs: number | undefined): string | undefined =>
   atMs !== undefined && atMs < Date.now()
-    ? `access token expired ${new Date(atMs).toISOString().slice(0, 16)}Z; usage unknown until ${tool} next refreshes it`
+    ? `access token expired ${new Date(atMs).toISOString().slice(0, 16)}Z; no new reading until ${tool} next refreshes it`
     : undefined;
 
 // ── Claude ──────────────────────────────────────────────────────────────────────────────────────────────────────────

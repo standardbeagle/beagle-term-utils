@@ -1,16 +1,18 @@
-// The accounts remembered from earlier views that no host is signed in to now: listed with what was last read, never
-// dropped. Decided here, for every view and for `--json`: model.ts appends them, and each view says them in the words
-// of words.ts (awayLine). They carry no `leftPct` or `binding`, so nothing counts an old reading as room there now.
+// The accounts with no live reading now, each with what was last read of it: signed in nowhere, or there but not
+// readable (an expired access token, a refused or failed read). Never dropped, and never "unknown" once anything was
+// read. The accounts named in config claudeAccounts are listed even when nothing was ever read of them. Decided here, for
+// every view and for `--json`: model.ts applies it, and each view says them in the words of words.ts (awayLine). They
+// carry no `leftPct` or `binding`, so nothing counts an old reading as room there now. The states: models/last-reading.kdl.
 
 import type { Sample } from "./burn.ts";
 import type { AccountView } from "./model.ts";
 import type { Tool, UsageWindow } from "./probe.ts";
 
-/** An account no host reported this time. */
+/** An account without a live reading: `error` and `hosts` of its view say why. */
 export interface Away {
   /** When its usage was last read; absent when no reading is kept. */
   readonly readAt?: number;
-  /** Some host was not read, so it may still be signed in there. */
+  /** It is on no host that was read, and some host was not read, so it may still be signed in there. */
   readonly unsure?: true;
 }
 
@@ -28,9 +30,46 @@ function toolOf(id: string, name: string | undefined): Tool | undefined {
   return (name?.includes("@") ?? false) || UUID.test(own) ? tool : undefined;
 }
 
-export function awayAccounts(
-  present: readonly AccountView[], samples: readonly Sample[], names: ReadonlyMap<string, string>, now: number, unsure: boolean,
-): AccountView[] {
+/** The names in config claudeAccounts that `label` answers to: a name, or the start of one. */
+const answersTo = (label: string, declared: string): boolean => label.toLowerCase().startsWith(declared.toLowerCase());
+
+export function isDeclared(a: { readonly tool: Tool; readonly label: string }, declared: readonly string[]): boolean {
+  return a.tool === "claude" && declared.some((d) => answersTo(a.label, d));
+}
+
+/** Signed in on no host that was read: gone, where one that is there but could not be read is only not known now. */
+export function isGone(a: AccountView): boolean {
+  return a.away !== undefined && a.hosts.length === 0;
+}
+
+/** It says something about now: a percentage, or a balance. A read that failed, or answered with neither, does not. */
+function isLive(a: AccountView): boolean {
+  return a.error === undefined && a.windows.some((w) => w.usedPct !== undefined || w.remaining !== undefined);
+}
+
+/** `accounts` as the hosts reported them, whatever an earlier withLastRead made of them. */
+export function asReported(accounts: readonly AccountView[]): AccountView[] {
+  return accounts.filter((a) => !isGone(a)).map((a) => {
+    if (a.away === undefined) return a;
+    const { away: _away, ...rest } = a;
+    return { ...rest, windows: [] };
+  });
+}
+
+interface Remembered {
+  readonly id: string;
+  readonly tool: Tool;
+  readonly label: string;
+  readonly windows: readonly UsageWindow[];
+  readonly readAt?: number;
+}
+
+/** One login can be two accounts (two workspaces): a shared name makes them one only where an id does not last. */
+function sameAs(a: Pick<AccountView, "id" | "tool" | "label">, b: Pick<AccountView, "id" | "tool" | "label">): boolean {
+  return a.id === b.id || (a.tool === b.tool && a.label === b.label && (HASH.test(a.id) || HASH.test(b.id)));
+}
+
+function remember(samples: readonly Sample[], names: ReadonlyMap<string, string>, now: number): Remembered[] {
   const latest = new Map<string, Map<string, Sample>>();
   for (const s of samples) {
     if (s.at > now) continue;
@@ -38,26 +77,52 @@ export function awayAccounts(
     if (s.at >= (windows.get(s.window)?.at ?? 0)) windows.set(s.window, s);
     latest.set(s.id, windows);
   }
-  const out: AccountView[] = [];
-  for (const id of new Set([...names.keys(), ...latest.keys()])) {
+  return [...new Set([...names.keys(), ...latest.keys()])].flatMap((id) => {
     const name = names.get(id);
     const tool = toolOf(id, name);
-    if (tool === undefined) continue;
-    const label = name ?? (tool === "agy" ? id.slice(tool.length + 1) : id.slice(tool.length + 1, tool.length + 9));
-    // One login can be two accounts (two workspaces): a shared name makes them one only where an id does not last.
-    const sameAs = (a: AccountView): boolean => a.tool === tool && a.label === label && (HASH.test(a.id) || HASH.test(id));
-    if (present.some((a) => a.id === id || sameAs(a))) continue;
+    if (tool === undefined) return [];
     const read = [...(latest.get(id)?.values() ?? [])];
-    const windows = read.map((s): UsageWindow => ({ name: s.window, usedPct: s.usedPct, ...(s.resetsAt === undefined ? {} : { resetsAt: s.resetsAt }) }));
-    const away: Away = {
+    return [{
+      id, tool,
+      label: name ?? (tool === "agy" ? id.slice(tool.length + 1) : id.slice(tool.length + 1, tool.length + 9)),
+      windows: read.map((s): UsageWindow => ({ name: s.window, usedPct: s.usedPct, ...(s.resetsAt === undefined ? {} : { resetsAt: s.resetsAt }) })),
       // When the week, the window the views quote, was read.
       ...(read.length === 0 ? {} : { readAt: read.find((s) => s.window === "week")?.at ?? Math.max(...read.map((s) => s.at)) }),
-      ...(unsure ? { unsure: true as const } : {}),
+    }];
+  });
+}
+
+/** The accounts of a round (`asReported`) with what was last read of each that has no live reading now: one that is
+ * there and could not be read, one signed in nowhere, and one of `declared` that was never seen at all. */
+export function withLastRead(
+  present: readonly AccountView[], samples: readonly Sample[], names: ReadonlyMap<string, string>, now: number, unsure: boolean, declared: readonly string[] = [],
+): AccountView[] {
+  const known = remember(samples, names, now);
+  const newest = (a: Pick<AccountView, "id" | "tool" | "label">): Remembered | undefined =>
+    known.filter((k) => k.readAt !== undefined && sameAs(k, a)).sort((x, y) => (y.readAt ?? 0) - (x.readAt ?? 0))[0];
+  const here = present.map((a): AccountView => {
+    // The same account read under another id is the one to look at; this row only says why this sign-in was not.
+    if (isLive(a) || a.tool === "opencode" || present.some((b) => b !== a && isLive(b) && sameAs(a, b))) return a;
+    const last = newest(a);
+    if (last === undefined && !isDeclared(a, declared)) return a;
+    const { binding: _binding, leftPct: _left, ...rest } = a;
+    return { ...rest, windows: last?.windows ?? [], away: last?.readAt === undefined ? {} : { readAt: last.readAt } };
+  });
+  const gone: AccountView[] = [];
+  for (const { id, tool, label, windows, readAt } of known) {
+    const a: AccountView = {
+      id, tool, label, where: "", hosts: [], windows,
+      away: { ...(readAt === undefined ? {} : { readAt }), ...(unsure ? { unsure: true as const } : {}) },
     };
-    const twin = out.findIndex(sameAs);
-    if (twin >= 0 && (out[twin]?.away?.readAt ?? 0) >= (away.readAt ?? 0)) continue;
-    if (twin >= 0) out.splice(twin, 1);
-    out.push({ id, tool, label, where: "", hosts: [], windows, away });
+    if (present.some((b) => sameAs(a, b))) continue;
+    const twin = gone.findIndex((b) => sameAs(a, b));
+    if (twin >= 0 && (gone[twin]?.away?.readAt ?? 0) >= (readAt ?? 0)) continue;
+    if (twin >= 0) gone.splice(twin, 1);
+    gone.push(a);
   }
-  return out.sort((a, b) => a.label.localeCompare(b.label));
+  for (const d of declared) {
+    if ([...here, ...gone].some((a) => isDeclared(a, [d]))) continue;
+    gone.push({ id: `claude:declared:${d}`, tool: "claude", label: d, where: "", hosts: [], windows: [], away: unsure ? { unsure: true } : {} });
+  }
+  return [...here, ...gone.sort((a, b) => a.label.localeCompare(b.label))];
 }

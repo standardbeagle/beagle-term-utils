@@ -174,7 +174,7 @@ test("a range of durations: one unit said once, and one number where both ends r
 });
 
 test("how long all of them last: out for sure, maybe, or not", () => {
-  const t = { count: 3, signedIn: 3, usedPct: 60, linePct: 50, state: "over" } as const;
+  const t = { count: 3, signedIn: 3, old: 0, resetSince: 0, usedPct: 60, linePct: 50, state: "over" } as const;
   assert.equal(togetherLasts({ ...t, out: { from: NOW + 5 * H, at: NOW + 8 * H, to: NOW + 11 * H, refillAt: NOW + 20 * H } }, NOW), "all empty in ~5-11h, next refill in ~20h");
   assert.equal(togetherLasts({ ...t, out: { from: NOW + 30 * H, refillAt: NOW + 40 * H } }, NOW), "enough at this rate; all empty in ~30h if work speeds up");
   assert.equal(togetherLasts({ ...t, out: { from: NOW + 30 * H, at: NOW + 45 * H, refillAt: NOW + 72 * H } }, NOW), "all empty in ~30h+, next refill in ~3d");

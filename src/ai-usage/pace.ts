@@ -22,7 +22,7 @@
 
 import { localInstants, timesIn } from "../lib/formats.ts";
 import { type Burn } from "./burn.ts";
-import { NEARLY_EMPTY_PCT } from "./forecast.ts";
+import { type LastRead, NEARLY_EMPTY_PCT } from "./forecast.ts";
 import { type AccountUse, leftOf, type AccountView, type UsageModel } from "./model.ts";
 import type { Tool, UsageWindow } from "./probe.ts";
 import { awayLine, BUDGET, paceFacts, pickState, rateWords, STATE_WORD, togetherLine, usedLine, whenLine } from "./words.ts";
@@ -81,6 +81,8 @@ export interface AccountPace {
   readonly nextAt?: number;
   /** `nextAt` is its 5 h limit freeing, not its week resetting. */
   readonly nextFrees?: boolean;
+  /** What is known of `next` is an earlier reading, not one of now. */
+  readonly nextLastRead?: LastRead;
   /** The paced window furthest ahead of its line (absent: state unknown). */
   readonly pace?: WindowPace;
   /** Every window with a reading, the short ones included: the pace is the week's, but any one of them stops the account. */
@@ -115,6 +117,11 @@ export interface ClaudeTogether {
   /** How many accounts it counts, and how many of those are signed in on some host now. */
   readonly count: number;
   readonly signedIn: number;
+  /** How many are counted by an earlier reading of the week they are in, for want of a live one. */
+  readonly old: number;
+  /** How many have reset since they were last read: what they have used is not known, so the two means leave them out
+   * (unless nothing else is left). */
+  readonly resetSince: number;
   /** The mean of the accounts, each counted alike. */
   readonly usedPct: number;
   /** The mean of their pace lines: percent the budget allows used by now. */
@@ -182,9 +189,10 @@ export function accountPace(a: AccountView, now: number): AccountPace | undefine
     id: a.id, tool: a.tool, label: a.label, hosts: a.hosts, windows,
     ...(a.use === undefined ? {} : { use: a.use.now ? "now" as const : "idle" as const }),
     ...(next === undefined ? {} : { next: next.label ?? "another account" }),
+    ...(a.use?.next?.lastRead === undefined ? {} : { nextLastRead: a.use.next.lastRead }),
     ...(from === undefined ? {} : { nextAt: from.at, ...(from.frees === true ? { nextFrees: true } : {}) }),
   };
-  // Signed in nowhere: what was last read is said (words.ts), and no pace is made of it.
+  // No live reading: what was last read is said (words.ts), and no pace is made of it.
   if (a.away !== undefined) return { ...base, windows: [], state: "unknown", roomPct: 0, blocked: false, why: awayLine(a, now) };
   const blocked = a.windows.some((w) => leftOf(w) === 0);
   if (a.error !== undefined) return { ...base, state: "unknown", roomPct: 0, blocked, why: a.error };
@@ -212,13 +220,17 @@ export function claudeTogether(m: UsageModel, now: number): ClaudeTogether | und
   if (f === undefined) return undefined;
   const mean = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0) / xs.length;
   const share = PACE_SHARE.claude ?? 1;
-  const usedPct = mean(f.accounts.map((a) => a.usedPct));
-  const linePct = mean(f.accounts.map((a) => Math.max(0, Math.min(100, (100 * (now - (a.resetsAt - WEEK_MS))) / (share * WEEK_MS)))));
+  const known = f.accounts.filter((a) => a.lastRead?.resetSince !== true);
+  const counted = known.length > 0 ? known : f.accounts;
+  const usedPct = mean(counted.map((a) => a.usedPct));
+  const linePct = mean(counted.map((a) => Math.max(0, Math.min(100, (100 * (now - (a.resetsAt - WEEK_MS))) / (share * WEEK_MS)))));
   const delta = usedPct - linePct;
   const state: PaceState = usedPct >= 100 ? "empty" : delta > ON_PACE_BAND ? "over" : delta < -ON_PACE_BAND ? "under" : "on";
   return {
     count: f.accounts.length,
     signedIn: f.accounts.filter((a) => a.signedIn).length,
+    old: known.filter((a) => a.lastRead !== undefined).length,
+    resetSince: f.accounts.length - known.length,
     usedPct,
     linePct,
     state,

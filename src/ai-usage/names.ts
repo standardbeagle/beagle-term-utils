@@ -5,11 +5,12 @@
 //   ~/.local/state/fleet-views/ai-usage-names.json   (XDG_STATE_HOME respected)   { "<account id>": "<name>" }
 //
 // Not taken from the last view (lib/latest.ts): that is a cache every copy writes over, a copy started before an update
-// included. Bounded: at most MAX_NAMES, the ones signed in now kept first.
+// included. Bounded: at most MAX_NAMES, the ones signed in now and the ones in config claudeAccounts kept first.
 
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isRecord, parseJson } from "../lib/json.ts";
+import { isDeclared } from "./away.ts";
 import type { UsageModel } from "./model.ts";
 import { readRecord, samplesFile } from "./samples.ts";
 
@@ -34,7 +35,7 @@ export function readNames(file: string = namesFile()): Map<string, string> {
 
 /** Add the names in `m` to the file and return all of them. Written only when something changed. Never throws: a full disk
  * only costs the record. */
-export function recordNames(m: UsageModel, file: string = namesFile()): Map<string, string> {
+export function recordNames(m: UsageModel, declared: readonly string[] = [], file: string = namesFile()): Map<string, string> {
   const named = m.accounts.filter((a) => a.away === undefined && (a.tool === "claude" ? a.label !== "" : a.tool !== "opencode" && a.label.includes("@")));
   const seen = new Map(named.map((a) => [a.id, a.label]));
   let kept: Map<string, string>;
@@ -45,7 +46,9 @@ export function recordNames(m: UsageModel, file: string = namesFile()): Map<stri
     return seen;
   }
   const away = [...kept].filter(([id]) => !seen.has(id));
-  const all = new Map([...away.slice(Math.max(0, away.length + seen.size - MAX_NAMES)), ...seen]);
+  const always = ([id, label]: readonly [string, string]): boolean => id.startsWith("claude:") && isDeclared({ tool: "claude", label }, declared);
+  let over = away.length + seen.size - MAX_NAMES;
+  const all = new Map([...away.filter((x) => over <= 0 || always(x) || over-- <= 0), ...seen]);
   if (all.size === kept.size && [...all].every(([id, name]) => kept.get(id) === name)) return all;
   try {
     mkdirSync(dirname(file), { recursive: true });

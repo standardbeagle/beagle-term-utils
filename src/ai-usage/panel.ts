@@ -25,6 +25,7 @@ import { actionButton } from "../lib/actions.ts";
 import { choose, filterBar, token } from "../lib/filter.ts";
 import { dayClock, splitInstants } from "../lib/formats.ts";
 import { html, type Html, inTime } from "../lib/html.ts";
+import { isGone } from "./away.ts";
 import { type AccountView, leftOf, TOOL_ORDER, type UsageModel } from "./model.ts";
 import { HOLIDAY_RESET_ENDS, NO_NOTES, type AccountNotes } from "./notes.ts";
 import { worthUsing, claudeTogether, paceReport, type PaceReport } from "./pace.ts";
@@ -284,7 +285,7 @@ function holidayResets(m: UsageModel, now: number, opts: PanelOptions): Html {
   if (now >= HOLIDAY_RESET_ENDS) return html``;
   const names = [...(opts.notes?.holidayReset ?? [])].filter(([, state]) => state === "unused").map(([label]) => {
     const a = m.accounts.find((x) => x.tool === "claude" && x.label === label);
-    return a === undefined || a.away !== undefined ? html`<b>${shortName(label)}</b> <span class="muted">(not signed in on any host)</span>`
+    return a === undefined || isGone(a) ? html`<b>${shortName(label)}</b> <span class="muted">(not signed in on any host)</span>`
       : a.error !== undefined ? html`<b>${shortName(label)}</b>`
       : html`<a href="#acct-${token(a.id)}">${shortName(label)}</a>`;
   });
@@ -364,10 +365,10 @@ ${filters}
 }
 
 /** The accounts signed in nowhere, with what was last read of each. */
-function signedOut(m: UsageModel, now: number, opts: PanelOptions): Html {
+function noLiveReading(m: UsageModel, now: number, opts: PanelOptions): Html {
   const away = m.accounts.filter((a) => a.away !== undefined);
   if (away.length === 0) return html``;
-  return html`<section class="away" data-key="away"><h2>Not signed in</h2>${away.map((a) => html`<div class="note" id="acct-${token(a.id)}" data-row ${filterValues(a)}>${nameOf(a)} <span class="muted">${timed(awayLine(a, now), [a.away?.readAt, ...a.windows.map((w) => w.resetsAt)], now)}</span> ${switchButton(a, opts, m.here)}</div>`)}</section>`;
+  return html`<section class="away" data-key="away"><h2>No live reading</h2>${away.map((a) => html`<div class="note" id="acct-${token(a.id)}" data-row ${filterValues(a)}>${nameOf(a)} <span class="muted">${timed(awayLine(a, now), [a.away?.readAt, ...a.windows.map((w) => w.resetsAt)], now)}</span> ${switchButton(a, opts, m.here)}</div>`)}</section>`;
 }
 
 /** The panel's contents. */
@@ -388,7 +389,7 @@ ${headsUp(m, now, o)}
 ${chart(metered, m, now)}
 ${readable.length === 0 ? "" : html`<section class="details" data-key="details"><h2>Details <span class="muted">runs out and goes unused: estimates, at the current rate</span></h2>
 ${metered.length === 0 ? "" : html`<table><thead><tr><th scope="col">Account</th><th scope="col">State</th><th scope="col">Runs out</th><th scope="col">Refills</th><th scope="col">Goes unused</th><th scope="col">Signed in</th><td></td></tr></thead><tbody>${metered.map((a) => detailRow(a, now, m, o, a.id === pick))}</tbody></table>`}${balances(rest.filter((a) => isBalanceOnly(a, now)))}</section>`}
-${signedOut(m, now, o)}
+${noLiveReading(m, now, o)}
 ${hostsAndProviders(m, now, o)}
 <footer>Each host's own sign-ins, read on that host at ${localTime(m.at, now)}. Times are your local time.</footer>
 </div>`;

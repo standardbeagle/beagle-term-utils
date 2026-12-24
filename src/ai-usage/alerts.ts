@@ -12,6 +12,7 @@
 //
 // An account this refresh could not read keeps whatever it had.
 
+import { isGone } from "./away.ts";
 import type { Alert, AlertReading } from "../lib/alerts.ts";
 import { dayClockZone, timesIn } from "../lib/formats.ts";
 import { type AccountView, TOOL_NAME, type UsageModel } from "./model.ts";
@@ -43,8 +44,9 @@ function pacedAndReading(a: AccountView, now: number): boolean {
 export function lowAlerts(m: UsageModel, now: number, percent: number): AlertReading {
   const active: Alert[] = [];
   const byKey = new Map<string, AccountView>();
-  // One signed out of everywhere is gone as far as an alert goes: its alert is withdrawn.
-  for (const a of m.accounts.filter((x) => x.away === undefined)) {
+  // One signed out of everywhere is gone as far as an alert goes: its alert is withdrawn. One that is there but could
+  // not be read keeps its alert (unsure).
+  for (const a of m.accounts.filter((x) => !isGone(x))) {
     byKey.set(`${KEY}${a.id}`, a);
     if (a.error !== undefined || a.leftPct === undefined || a.leftPct >= percent || pacedAndReading(a, now)) continue;
     const empty = a.leftPct <= 0;
@@ -96,7 +98,7 @@ function paceSummary(p: AccountPace, now: number): string {
 
 export function paceAlerts(m: UsageModel, now: number): AlertReading {
   const report = paceReport(m, now);
-  const away = new Set(m.accounts.filter((a) => a.away !== undefined).map((a) => a.id));
+  const away = new Set(m.accounts.filter(isGone).map((a) => a.id));
   const byKey = new Map(report.accounts.filter((p) => !away.has(p.id)).map((p) => [`${PACE_KEY}${p.id}`, p]));
   const active: Alert[] = report.accounts.filter(runsDryEarly).map((p) => ({
     key: `${PACE_KEY}${p.id}`,

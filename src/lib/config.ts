@@ -7,6 +7,8 @@
 //                                          never an error
 //     "claudeOrder": ["bob", "alice"]           the order the Claude accounts are used in, by name or the start of one;
 //                                          without it, or for an account not named, the soonest refill goes first
+//     "claudeAccounts": ["alice@", "bob@"]      the Claude accounts always listed, by name or the start of one, whether
+//                                          or not any host is signed in to them or can read them now
 //   }
 //
 // A missing file is no settings, never an error: every view works on this host alone.
@@ -23,6 +25,8 @@ export interface Config {
   readonly partTime: readonly string[];
   /** The order the user works through the Claude accounts: names, or the start of one. Empty: the soonest refill first. */
   readonly claudeOrder: readonly string[];
+  /** The Claude accounts every view lists whatever became of their sign-ins: names, or the start of one. */
+  readonly claudeAccounts: readonly string[];
 }
 
 export function configFile(env: NodeJS.ProcessEnv = process.env): string {
@@ -45,7 +49,7 @@ export function parseConfig(text: string | undefined, file: string): Config {
   const dir = dirname(file);
   const names = (key: string): string[] =>
     isRecord(v) && Array.isArray(v[key]) ? v[key].filter((x): x is string => typeof x === "string" && x !== "") : [];
-  return { machines: machines === undefined || machines === "" ? join(dir, "machines.txt") : expandHome(machines, dir), partTime: names("partTime"), claudeOrder: names("claudeOrder") };
+  return { machines: machines === undefined || machines === "" ? join(dir, "machines.txt") : expandHome(machines, dir), partTime: names("partTime"), claudeOrder: names("claudeOrder"), claudeAccounts: names("claudeAccounts") };
 }
 
 export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {

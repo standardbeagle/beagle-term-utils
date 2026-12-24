@@ -10,6 +10,8 @@
 #                                    list and the part-time hosts in it and keeps every other setting)
 #   --part-time "<host> ..."         with --machines: hosts that are off by design part of the time (ai-usage says
 #                                    "asleep" for them, not an error)
+#   --claude-accounts "<name> ..."   the Claude accounts ai-usage always lists, by name or the start of one ("alice@");
+#                                    sets only that in the config, also without --machines. Not given: they stay
 #   ./install.sh --remove            remove the commands
 #   ./install.sh --prompt            opt in: show the current project's fleet queue in your bash and pwsh prompts
 #                                    ("q:2▶ 1⏳"; shell/). Adds one fenced line to ~/.bashrc and to the pwsh profile
@@ -68,7 +70,29 @@ prompt_remove() {
   echo "✓ the fleet-queue prompt hook is out of $BASHRC and $PWSH_PROFILE"
 }
 
-machines="" force=0 part_time=""
+# set_config <key> <value> ...: puts those settings in config.json (`machines` a path, the others lists of words; an
+# empty list takes the setting out) and keeps every other one (claudeOrder). A file that is not a JSON object is the user's to fix, not to replace.
+set_config() {
+  node -e 'const fs = require("fs"); const [cfg, ...set] = process.argv.slice(1);
+    let old = {};
+    if (fs.existsSync(cfg)) {
+      try { old = JSON.parse(fs.readFileSync(cfg, "utf8")); } catch { old = undefined; }
+      if (typeof old !== "object" || old === null || Array.isArray(old)) { console.error(`✗ ${cfg} is not a JSON object; fix it or remove it`); process.exit(1); }
+    }
+    const next = { ...old };
+    for (let i = 0; i < set.length; i += 2) {
+      const [key, value] = [set[i], set[i + 1]];
+      const words = value.split(/\s+/).filter(Boolean);
+      if (key === "machines") next[key] = value;
+      else if (words.length) next[key] = words;
+      else delete next[key];
+    }
+    const tmp = `${cfg}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n");
+    fs.renameSync(tmp, cfg);' "$CONFIG_DIR/config.json" "$@"
+}
+
+machines="" force=0 part_time="" claude_accounts=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --remove) for c in "${CMDS[@]}"; do rm -f "$BIN/$c" "$OFFERS/$c.json"; done; echo "✓ removed ${CMDS[*]} from $BIN"; exit 0 ;;
@@ -76,8 +100,9 @@ while [ $# -gt 0 ]; do
     --remove-prompt) prompt_remove; exit $? ;;
     --machines) [ $# -ge 2 ] || { echo "--machines needs a path" >&2; exit 2; }; machines=$2; shift ;;
     --part-time) [ $# -ge 2 ] || { echo "--part-time needs a list of hosts" >&2; exit 2; }; part_time=$2; shift ;;
+    --claude-accounts) [ $# -ge 2 ] || { echo "--claude-accounts needs a list of names" >&2; exit 2; }; claude_accounts=$2; shift ;;
     --force) force=1 ;;
-    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
   shift
@@ -92,20 +117,15 @@ if [ -n "$machines" ]; then
     echo "· $cfg exists; left alone (--force sets the machines list in it)"
   else
     mkdir -p "$CONFIG_DIR" || exit 1
-    # Settings it does not own (claudeOrder) stay. A file that is not a JSON object is the user's to fix, not to replace.
-    node -e 'const fs = require("fs"); const [cfg, machines, hosts] = process.argv.slice(1);
-      let old = {};
-      if (fs.existsSync(cfg)) {
-        try { old = JSON.parse(fs.readFileSync(cfg, "utf8")); } catch { old = undefined; }
-        if (typeof old !== "object" || old === null || Array.isArray(old)) { console.error(`✗ ${cfg} is not a JSON object; fix it or remove it`); process.exit(1); }
-      }
-      const { machines: _m, partTime: _p, ...kept } = old;
-      const p = hosts.split(/\s+/).filter(Boolean);
-      const tmp = `${cfg}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ machines, ...(p.length ? { partTime: p } : {}), ...kept }, null, 2) + "\n");
-      fs.renameSync(tmp, cfg);' "$cfg" "$machines" "$part_time" || exit 1
+    set_config machines "$machines" partTime "$part_time" || exit 1
     echo "✓ $cfg: machines list $machines"
   fi
+fi
+
+if [ -n "$claude_accounts" ]; then
+  mkdir -p "$CONFIG_DIR" || exit 1
+  set_config claudeAccounts "$claude_accounts" || exit 1
+  echo "✓ $CONFIG_DIR/config.json: always lists $claude_accounts"
 fi
 
 mkdir -p "$BIN"
