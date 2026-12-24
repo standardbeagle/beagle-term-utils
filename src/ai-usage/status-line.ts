@@ -83,7 +83,8 @@ export function lineReadings(m: UsageModel, now: number, lead: Reading | undefin
 export function statusText(m: UsageModel, now: number, width: number): string {
   const lead = leadOf(m, now);
   const shown = lineReadings(m, now, lead);
-  const first = lead ?? shown[0];
+  // Without a lead (it is a live one with a pace), any live number before a last reading, and that before "never read".
+  const first = lead ?? shown.find((r) => r.away === undefined) ?? shown.find((r) => r.usedPct !== undefined) ?? shown[0];
   if (first === undefined) {
     const n = m.hostErrors.length;
     return n > 0 ? `${String(n)} host${n === 1 ? "" : "s"} not read` : "no accounts read";

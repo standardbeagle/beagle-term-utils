@@ -8,7 +8,8 @@
 //
 // `shown` is 1 while a number is on screen, `asNow` 1 while it is presented as a reading of now, `stored` 1 while the
 // reading is in the record. Checked only: the rule is unit-tested in away.test.ts.
-// UNPROTECTED: the old rule, where a failed read left only "usage unknown". check must fail.
+// UNPROTECTED: the old rule, where a failed read left only "usage unknown",
+// and the cap could take the last reading of an account signed out of. check must fail.
 model "last-reading"
 fixture "one-known-account"
 actor "timer" role="timer"
@@ -36,6 +37,10 @@ machine "Account" {
         move from="Live" to="Stale" { set "shown" "0"; set "asNow" "0"; }
         roles "timer"
     }
+    action "signedInExpired" environment=#true description="a host is signed in to it again, but its token has expired" {
+        move from="Out" to="Stale" { set "shown" "0"; }
+        roles "timer"
+    }
     action "signedOut" environment=#true description="no host is signed in to it any more" {
         move from="Live" to="Out" { set "asNow" "0"; }
         move from="Stale" to="Out" { set "shown" "1"; }
@@ -49,7 +54,7 @@ machine "Account" {
     action "prune" environment=#true description="the record is thinned and capped" {
         move from="Live" to="Live"
         move from="Stale" to="Stale"
-        move from="Out" to="Out"
+        move from="Out" to="Out" { set "stored" "0"; set "shown" "0"; }
         move from="ResetSince" to="ResetSince"
         roles "timer"
     }

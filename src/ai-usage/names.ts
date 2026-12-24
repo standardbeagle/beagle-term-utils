@@ -10,7 +10,7 @@
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isRecord, parseJson } from "../lib/json.ts";
-import { isDeclared } from "./away.ts";
+import { hasOwnName, isDeclared } from "./away.ts";
 import type { UsageModel } from "./model.ts";
 import { readRecord, samplesFile } from "./samples.ts";
 
@@ -44,6 +44,10 @@ export function recordNames(m: UsageModel, declared: readonly string[] = [], fil
   } catch {
     // There, but unreadable: not written over.
     return seen;
+  }
+  for (const a of named) {
+    const name = hasOwnName(a) ? undefined : kept.get(a.id);
+    if (name !== undefined) seen.set(a.id, name);
   }
   const away = [...kept].filter(([id]) => !seen.has(id));
   const always = ([id, label]: readonly [string, string]): boolean => id.startsWith("claude:") && isDeclared({ tool: "claude", label }, declared);

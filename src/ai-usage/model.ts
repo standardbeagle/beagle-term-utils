@@ -1,6 +1,6 @@
 // Every AI account the fleet is signed in to, once each, with how much of each usage window is left.
 
-import { asReported, type Away, isDeclared, withLastRead } from "./away.ts";
+import { asReported, type Away, byName, isDeclared, withLastRead } from "./away.ts";
 import { type Burn, burnOf, type Sample } from "./burn.ts";
 import { BLOCKING_WINDOW, type ClaudeForecast, type Estimate, forecastClaude, type ForecastOptions, type LastRead, orderRank } from "./forecast.ts";
 import type { Account, ProbeResult, Tool, UsageWindow } from "./probe.ts";
@@ -201,7 +201,7 @@ function blockOf(a: AccountView): { blockedUntil?: number } {
 /** The model with what the recorded readings say about the time ahead: for the Claude accounts one forecast together
  * (forecast.ts), for every other account the burn on its binding window (burn.ts). */
 export function withBurn(m: UsageModel, samples: readonly Sample[], now: number, opts: ForecastOptions = {}): UsageModel {
-  const present = asReported(m.accounts);
+  const present = asReported(m.accounts).map((a) => byName(a, opts.known ?? new Map()));
   const declared = opts.declared ?? [];
   const all = withLastRead(present, samples, opts.known ?? new Map(), now, m.hostErrors.length > 0, declared);
   const current = present.filter((a) => a.tool === "claude").map((a) => {

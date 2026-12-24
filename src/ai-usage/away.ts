@@ -37,6 +37,18 @@ export function isDeclared(a: { readonly tool: Tool; readonly label: string }, d
   return a.tool === "claude" && declared.some((d) => answersTo(a.label, d));
 }
 
+/** A Claude sign-in that gave no address is called by the start of its id (probe.ts). That is no name: it never takes
+ * the place of a stored one. */
+export function hasOwnName(a: Pick<AccountView, "id" | "tool" | "label">): boolean {
+  return a.label !== "" && !(a.tool === "claude" && a.id.startsWith(`claude:${a.label}`));
+}
+
+/** `a` by its stored name, where the read gave none. */
+export function byName(a: AccountView, names: ReadonlyMap<string, string>): AccountView {
+  const name = hasOwnName(a) ? undefined : names.get(a.id);
+  return name === undefined ? a : { ...a, label: name };
+}
+
 /** Signed in on no host that was read: gone, where one that is there but could not be read is only not known now. */
 export function isGone(a: AccountView): boolean {
   return a.away !== undefined && a.hosts.length === 0;
@@ -86,8 +98,8 @@ function remember(samples: readonly Sample[], names: ReadonlyMap<string, string>
       id, tool,
       label: name ?? (tool === "agy" ? id.slice(tool.length + 1) : id.slice(tool.length + 1, tool.length + 9)),
       windows: read.map((s): UsageWindow => ({ name: s.window, usedPct: s.usedPct, ...(s.resetsAt === undefined ? {} : { resetsAt: s.resetsAt }) })),
-      // When the week, the window the views quote, was read.
-      ...(read.length === 0 ? {} : { readAt: read.find((s) => s.window === "week")?.at ?? Math.max(...read.map((s) => s.at)) }),
+      // When the window the views quote was read: the week, else the fullest.
+      ...(read.length === 0 ? {} : { readAt: read.find((s) => s.window === "week")?.at ?? read.reduce((x, y) => (y.usedPct > x.usedPct ? y : x)).at }),
     }];
   });
 }

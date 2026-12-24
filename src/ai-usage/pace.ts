@@ -291,11 +291,16 @@ export function paceLine(p: AccountPace, now: number): string {
   return parts.filter((x) => x !== undefined && x !== "").join(" · ");
 }
 
+/** Whether any Claude account has a reading of now: without one, "no room" would claim what nobody has read. */
+export function anyRead(r: PaceReport): boolean {
+  return r.accounts.some((p) => p.tool === "claude" && p.pace !== undefined);
+}
+
 /** The report as text: the choice first, with the facts that make it, then one line per account. */
 export function paceText(r: PaceReport, name: (id: string) => string): string {
   const pick = r.accounts.find((p) => p.id === r.pick);
   const head = pick !== undefined
     ? `use ${name(pick.id)} · ${[paceFacts(pick)].map((f) => [pickState(f), usedLine(f, true), whenLine(f, r.at)].filter((x) => x !== undefined && x !== "").join(" · "))[0] ?? ""} · ${r.roomier === true ? "far more room than the nearly empty one" : `${r.byOrder === true ? "the first in your order" : "the soonest reset"} with room under its pace`}`
-    : `over pace: no Claude account has room${r.fallback === undefined ? "" : `; if one must start, ${name(r.fallback)}`}`;
+    : `${anyRead(r) ? "over pace: no Claude account has room" : "not known: no Claude account has a live reading"}${r.fallback === undefined ? "" : `; if one must start, ${name(r.fallback)}`}`;
   return [head, ...r.accounts.map((p) => `${p.tool} ${name(p.id)}: ${paceLine(p, r.at)}`), ...(r.claude === undefined ? [] : [togetherLine(r.claude, r.at)]), `${BUDGET} · ${timesIn(r.at)}`].join("\n");
 }

@@ -325,15 +325,16 @@ export function emptyIn(r: Facts, now: number): string | undefined {
 
 /** What all Claude accounts have used together, against their budget: "4 Claude accounts together: 52% used, 44% expected by now". */
 export function togetherUsed(t: ClaudeTogether): string {
-  return `${t.count === 1 ? "the Claude account" : `${String(t.count)} Claude accounts together`}: ${usedText(t.usedPct)}, ${expectedText(t.linePct)}${togetherProof(t)}`;
+  return `${t.count === 1 ? "the Claude account" : `${String(t.count)} Claude accounts together`}: ${usedText(t.usedPct)}, ${expectedText(t.linePct)}${togetherProof(t, "not counted")}`;
 }
 
-/** " (2 by their last reading; 1 not read since its reset, not counted)": how much of that is not a reading of now. */
-function togetherProof(t: ClaudeTogether): string {
+/** " (2 by their last reading; 1 not read since its reset, not counted)": how much of that is not a reading of now.
+ * `past` says what became of the ones past their reset: the percentage leaves them out, the forecast takes them as unused. */
+function togetherProof(t: ClaudeTogether, past: string): string {
   const its = (n: number): string => (n === 1 ? "its" : "their");
   const parts = [
     t.old === 0 ? undefined : `${String(t.old)} by ${its(t.old)} last reading`,
-    t.resetSince === 0 ? undefined : t.resetSince === t.count ? "not read since the reset" : `${String(t.resetSince)} not read since ${its(t.resetSince)} reset, not counted`,
+    t.resetSince === 0 ? undefined : t.resetSince === t.count ? "not read since the reset" : `${String(t.resetSince)} not read since ${its(t.resetSince)} reset, ${past}`,
   ].filter((x) => x !== undefined);
   return parts.length === 0 ? "" : ` (${parts.join("; ")})`;
 }
@@ -351,7 +352,7 @@ export function togetherLasts(t: ClaudeTogether, now: number): string {
 
 /** The tooltip's shorter line: how long they last, without what they have used. */
 export function togetherShort(t: ClaudeTogether, now: number): string {
-  return `${String(t.count)} Claude accounts${togetherProof(t)}: ${togetherLasts(t, now)}`;
+  return `${String(t.count)} Claude accounts${togetherProof(t, "taken as unused")}: ${togetherLasts(t, now)}`;
 }
 
 export function togetherLine(t: ClaudeTogether, now: number): string {

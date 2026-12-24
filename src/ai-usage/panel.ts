@@ -28,7 +28,7 @@ import { html, type Html, inTime } from "../lib/html.ts";
 import { isGone } from "./away.ts";
 import { type AccountView, leftOf, TOOL_ORDER, type UsageModel } from "./model.ts";
 import { HOLIDAY_RESET_ENDS, NO_NOTES, type AccountNotes } from "./notes.ts";
-import { worthUsing, claudeTogether, paceReport, type PaceReport } from "./pace.ts";
+import { anyRead, worthUsing, claudeTogether, paceReport, type PaceReport } from "./pace.ts";
 import type { Tool, UsageWindow } from "./probe.ts";
 import { hostsText } from "./render.ts";
 import { readingTone } from "./status-line.ts";
@@ -244,7 +244,7 @@ function useNow(m: UsageModel, now: number, opts: PanelOptions): Html {
   const id = p.pick ?? p.fallback;
   const a = m.accounts.find((x) => x.id === id);
   const wait = waitWords(m, now);
-  if (a === undefined) return html`<section class="use bad"><div class="use-h"><span class="eyebrow">Use now · Claude</span><b>No Claude account has room</b></div>
+  if (a === undefined) return html`<section class="use bad"><div class="use-h"><span class="eyebrow">Use now · Claude</span><b>No Claude account has ${anyRead(p) ? "room" : "a live reading"}</b></div>
 ${wait === undefined ? "" : html`<div class="use-w">${timed(wait, [m.claude?.nextFrom?.at], now)}</div>`}
 ${togetherWords(p, now)}</section>`;
   const r = readingOf(a, now);

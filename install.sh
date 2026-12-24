@@ -92,7 +92,7 @@ set_config() {
     fs.renameSync(tmp, cfg);' "$CONFIG_DIR/config.json" "$@"
 }
 
-machines="" force=0 part_time="" claude_accounts=""
+machines="" force=0 part_time=""; unset claude_accounts
 while [ $# -gt 0 ]; do
   case "$1" in
     --remove) for c in "${CMDS[@]}"; do rm -f "$BIN/$c" "$OFFERS/$c.json"; done; echo "✓ removed ${CMDS[*]} from $BIN"; exit 0 ;;
@@ -122,10 +122,10 @@ if [ -n "$machines" ]; then
   fi
 fi
 
-if [ -n "$claude_accounts" ]; then
+if [ -n "${claude_accounts+given}" ]; then
   mkdir -p "$CONFIG_DIR" || exit 1
   set_config claudeAccounts "$claude_accounts" || exit 1
-  echo "✓ $CONFIG_DIR/config.json: always lists $claude_accounts"
+  echo "✓ $CONFIG_DIR/config.json: always lists ${claude_accounts:-no account by name}"
 fi
 
 mkdir -p "$BIN"

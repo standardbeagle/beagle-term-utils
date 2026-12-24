@@ -5,10 +5,14 @@ import { test } from "node:test";
 import { usageAlerts } from "./alerts.ts";
 import type { Sample } from "./burn.ts";
 import { buildModel, type HostProbe, type UsageModel, withBurn } from "./model.ts";
-import { claudeTogether, paceReport } from "./pace.ts";
+import { recordNames } from "./names.ts";
+import { claudeTogether, paceReport, paceText } from "./pace.ts";
 import { renderPanel } from "./panel.ts";
 import type { Account } from "./probe.ts";
 import { pinSummary, renderText, statusDetail, subText } from "./render.ts";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { MAX_LINES, prune, samplesOf } from "./samples.ts";
 import { MAX_LONG, statusRich } from "./status-rich.ts";
 import { NARROW, NORMAL, WIDE } from "../lib/status.ts";
@@ -95,6 +99,7 @@ test("past its reset the old number is said as old, and counts for nothing", () 
   assert.deepEqual([t?.count, t?.old, t?.resetSince], [3, 1, 1]);
   assert.equal(t?.usedPct, (10 + 96) / 2, "alice is left out: what it has used since is not known");
   assert.match(renderText(m, now), /1 by its last reading; 1 not read since its reset, not counted/);
+  assert.match(statusTooltip(m, now).replaceAll("\n", " "), /1 not read since its reset, taken as unused\)/, "the forecast plays it as unused");
 });
 
 test("an old reading is never picked, paced, recorded or alerted about; one used up is never next", () => {
@@ -149,4 +154,49 @@ test("the record's cap never takes an account's last reading", () => {
   const kept = prune([old, ...many], NOW);
   assert.ok(kept.includes(old));
   assert.equal(kept.length, MAX_LINES);
+});
+
+test("the tooltip fits however many are declared, and still ends with when it was read", () => {
+  for (const n of [1, 4, 6, 8, 14]) {
+    for (const gone of new Set([0, n >> 1, n - 1, n])) {
+      for (const unread of [0, 3, 40]) {
+        const label = (i: number): string => `a-rather-long-name${String(i)}@example.com`;
+        const ids = Array.from({ length: n }, (_, i) => id(i + 10).slice(0, 43));
+        const accounts = ids.map((a, i) => (i < gone ? expired(a, label(i)) : acct({ id: a, label: label(i), windows: [week(90, "2026-12-24T16:00:00Z")] })));
+        const hosts: HostProbe[] = [probe("hub", accounts), ...Array.from({ length: unread }, (_, i) => ({ host: `machine-${String(i)}`, error: "unreachable" }))];
+        const m = withBurn(buildModel(hosts, NOW, "hub"), ids.map((a) => reading(a, 90, H, DAY)), NOW, { declared: ids.map((_, i) => label(i)) });
+        const text = statusTooltip(m, NOW);
+        const what = `${String(n)} declared, ${String(gone)} expired, ${String(unread)} hosts not read: ${text}`;
+        assert.ok(text.length <= MAX_TITLE, what);
+        assert.match(text, /as of /, what);
+        if (unread > 0) assert.match(text.replaceAll("\n", " "), /not read/, what);
+      }
+    }
+  }
+});
+
+test("a sign-in without an address keeps the stored name, on file and on screen", () => {
+  const dir = mkdtempSync(join(tmpdir(), "names-"));
+  try {
+    const file = join(dir, "names.json");
+    writeFileSync(file, JSON.stringify({ [ALICE]: "alice@example.com" }));
+    const m = buildModel([probe("hub", [expired(ALICE, "10000000")])], NOW, "hub");
+    const known = recordNames(m, DECLARED, file);
+    assert.equal(known.get(ALICE), "alice@example.com");
+    assert.match(readFileSync(file, "utf8"), /alice@example\.com/);
+    const text = renderText(withBurn(m, RECORD, NOW, { known, declared: ["alice@"] }), NOW);
+    assert.match(text, /alice@example\.com — .*\n +97% used/);
+    assert.doesNotMatch(text, /10000000|never read/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("without any live Claude reading nothing is said about room, and another tool's number comes before 'never read'", () => {
+  const m = view([probe("hub", [])]);
+  assert.match(paceText(paceReport(m, NOW), (x) => x), /^not known: no Claude account has a live reading/);
+  assert.match(plain(renderPanel(m, NOW).value), /No Claude account has a live reading/);
+  const agy = acct({ tool: "agy", id: "agy:erin@example.com", label: "erin@example.com", windows: [{ name: "Pool A", usedPct: 40, resetsAt: "2026-12-24T16:00:00Z" }] });
+  const other = view([probe("hub", [agy])], NOW, []);
+  for (const w of [NARROW, NORMAL]) assert.match(statusText(other, NOW, w), /40%/);
 });

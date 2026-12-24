@@ -36,6 +36,10 @@ machine "Account" {
         move from="Live" to="Stale" { set "shown" "1"; set "asNow" "0"; }
         roles "timer"
     }
+    action "signedInExpired" environment=#true description="a host is signed in to it again, but its token has expired" {
+        move from="Out" to="Stale"
+        roles "timer"
+    }
     action "signedOut" environment=#true description="no host is signed in to it any more" {
         move from="Live" to="Out" { set "asNow" "0"; }
         move from="Stale" to="Out" { set "shown" "1"; }

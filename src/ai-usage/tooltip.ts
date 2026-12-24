@@ -101,6 +101,10 @@ export function declaredFirst<T extends { readonly r: Reading }>(rows: readonly 
 interface Room {
   /** Other accounts left out, from the end; the ones always listed never are. */
   readonly drop: number;
+  /** Then even those left out, from the end and the ones without a live reading first: only for what cannot fit otherwise. */
+  readonly cut?: number;
+  /** Hosts not read by count, not by name. */
+  readonly hostCount?: boolean;
   /** Accounts without a live reading said, beside the ones always listed. */
   readonly away: number;
   /** Their short form: "97% used ~6h ago · resets Fri 06:00". */
@@ -119,15 +123,19 @@ export function statusTooltip(m: UsageModel, now: number, max: number = MAX_TITL
   const away = declaredFirst(all.filter(({ r }) => r.away !== undefined).sort((a, b) => (b.r.account.away?.readAt ?? 0) - (a.r.account.away?.readAt ?? 0)));
   const declaredAway = away.filter(always).length;
   const paced = lead?.pace !== undefined || rest.some(({ r }) => r.pace !== undefined && r.usedPct !== undefined);
-  const notRead = m.hostErrors.length === 0 ? "" : ` · ${m.hostErrors.map((e) => e.host).join(", ")} not read`;
+  const failed = m.hostErrors.length;
+  const notRead = (count: boolean): string =>
+    failed === 0 ? "" : ` · ${count ? `${String(failed)} host${failed === 1 ? "" : "s"}` : m.hostErrors.map((e) => e.host).join(", ")} not read`;
   const together = claudeTogether(m, now);
   const head = lead === undefined ? ["No account read"] : leadBlock(lead, now, m.here);
   const render = (room: Room): string => {
     let left = room.drop;
-    const shown = [...rest].reverse().filter((x) => always(x) || left-- <= 0).reverse();
+    const cutAway = Math.min(room.cut ?? 0, declaredAway);
+    let cutLive = (room.cut ?? 0) - cutAway;
+    const shown = [...rest].reverse().filter((x) => (always(x) ? cutLive-- <= 0 : left-- <= 0)).reverse();
     const blocks = [head.flatMap((l) => wrap(l)).join("\n")];
     if (shown.length > 0) blocks.push(["Other accounts", ...shown.flatMap(({ r, next }) => wrap(otherLine(r, now, next)))].join("\n"));
-    const awaySaid = declaredAway + room.away;
+    const awaySaid = declaredAway - cutAway + room.away;
     const said = away.slice(0, awaySaid).map(({ r }) => (room.brief ? `${otherParts(r, now).who} · ${awayBrief(r.account, now)}` : otherLine(r, now)));
     if (away.length > awaySaid) said.push(`+${String(away.length - awaySaid)} more without a live reading`);
     if (said.length > 0) blocks.push(said.flatMap((l) => wrap(l)).join("\n"));
@@ -135,7 +143,7 @@ export function statusTooltip(m: UsageModel, now: number, max: number = MAX_TITL
     blocks.push([
       ...(room.together && together !== undefined && together.count >= 2 ? [togetherShort(together, now)] : []),
       ...(room.legend && paced ? [LEGEND] : []),
-      `as of ${dayClockZone(m.at, now)}${notRead}${cut > 0 ? ` · +${String(cut)} more in the table` : ""}`,
+      `as of ${dayClockZone(m.at, now)}${notRead(room.hostCount === true)}${cut > 0 ? ` · +${String(cut)} more in the table` : ""}`,
     ].flatMap((l) => wrap(l)).join("\n"));
     return blocks.join("\n\n");
   };
@@ -148,10 +156,12 @@ export function statusTooltip(m: UsageModel, now: number, max: number = MAX_TITL
   const least = { drop: droppable, brief: declaredAway > 0 };
   for (let k = most - 1; k >= 0; k--) rooms.push({ ...least, away: k, together: true, legend: true });
   rooms.push({ ...least, away: 0, together: true, legend: false }, { ...least, away: 0, together: false, legend: false });
+  const bare = { ...least, away: 0, together: false, legend: false, hostCount: true };
+  for (let cut = 0; cut <= all.length - droppable; cut++) rooms.push({ ...bare, cut });
   let text = "";
   for (const room of rooms) {
     text = render(room);
     if (text.length <= max) return text;
   }
-  return text;
+  return `${text.slice(0, max - 1)}…`;
 }
