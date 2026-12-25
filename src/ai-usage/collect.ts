@@ -7,7 +7,7 @@ import { isRecord, parseJson } from "../lib/json.ts";
 import { type MachineRow, readMachines } from "../lib/machines.ts";
 import { run } from "../lib/proc.ts";
 import { readConfig } from "../lib/config.ts";
-import { buildModel, dropDuplicateHosts, hereHost, type HostProbe, type UsageModel, withBurn } from "./model.ts";
+import { buildModel, dropDuplicateHosts, hereHost, type HostProbe, type UsageModel, withBurn, withOwnAnswers } from "./model.ts";
 import { afterRound, ALL, asked, readAsks, skips, writeAsks } from "./gate.ts";
 import { recordEstimates } from "./estimates.ts";
 import { readNames, recordNames } from "./names.ts";
@@ -66,7 +66,7 @@ export async function collect(): Promise<UsageModel> {
   // This host first: what its own sign-ins answer for, no other host asks again.
   const here = await probeHere(probeSource(skip));
   const rest = probeSource([...skip, ...asked([here])]);
-  const there = await Promise.all(readMachines().map((m) => probeRow(m, rest)));
+  const there = withOwnAnswers(here, await Promise.all(readMachines().map((m) => probeRow(m, rest))));
   if (mine) writeAsks(afterRound(asks, [here, ...there], Date.now()));
   last = { here, there };
   return withRecord(buildModel(dropDuplicateHosts(here, there), Date.now(), hereHost(here, there)));

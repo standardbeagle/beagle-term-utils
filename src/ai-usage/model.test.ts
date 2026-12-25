@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { useFormats } from "../lib/formats.ts";
 import { parseMachines, readProbeOutput } from "./collect.ts";
-import { bindingWindow, buildModel, dropDuplicateHosts, hereHost, type HostProbe, mergeAccounts } from "./model.ts";
+import { bindingWindow, buildModel, dropDuplicateHosts, hereHost, type HostProbe, mergeAccounts, withOwnAnswers } from "./model.ts";
 import { renderPanel } from "./panel.ts";
 import { agyWindows, claudeWindows, codexWindows, NOT_ASKED, type Account, type ProbeResult } from "./probe.ts";
 import { bestOf, brief, hostsText, renderText, toneOf } from "./render.ts";
@@ -143,16 +143,31 @@ test("this host's own probe stands in only when no machines.txt row reached it",
 test("this host's own reading is kept when its machines.txt row was told not to ask again", () => {
   const week = [{ name: "week", usedPct: 40 }];
   const refused = "HTTP 429";
-  const local = host("hub-laptop", [acct({ id: "claude:1", windows: week }), acct({ id: "claude:2", error: refused }), acct({ id: "claude:3", error: NOT_ASKED })], "m-hub");
-  const row = host("hub", [acct({ id: "claude:1", error: NOT_ASKED }), acct({ id: "claude:2", error: NOT_ASKED }), acct({ id: "claude:3", error: NOT_ASKED }), acct({ id: "codex:1", tool: "codex", windows: week })], "m-hub");
-  const other = host("runner1", [acct({ id: "claude:1", error: NOT_ASKED })], "m-b1");
-  const m = buildModel(dropDuplicateHosts(local, [row, other]), NOW);
-  assert.deepEqual(new Map(m.accounts.map((a) => [a.id, a.error ?? a.leftPct])),
-    new Map<string, string | number | undefined>([["claude:1", 60], ["codex:1", 60], ["claude:2", refused], ["claude:3", NOT_ASKED]]));
-  assert.deepEqual(m.hosts, [{ host: "hub" }, { host: "runner1" }]);
-  // The row's own answer is newer than the local probe's (a re-check of the row): it stands.
-  const again = host("hub", [acct({ id: "claude:1", windows: [{ name: "week", usedPct: 55 }] })], "m-hub");
-  assert.equal(buildModel(dropDuplicateHosts(local, [again]), NOW).accounts[0]?.leftPct, 45);
+  const expired = "access token expired 2026-12-17T21:26Z; no new reading until Claude Code next refreshes it";
+  const local = host("hub-laptop", [
+    acct({ id: "claude:1", windows: week }), acct({ id: "claude:1", where: "win", error: expired }),
+    acct({ id: "claude:2", error: refused }), acct({ id: "claude:3", error: NOT_ASKED }), acct({ id: "claude:4", error: expired }),
+  ], "m-hub");
+  const silent = (id: string, where = "wsl"): Account => acct({ id, where, error: NOT_ASKED });
+  const row = host("hub", [silent("claude:1"), silent("claude:1", "acct:x"), acct({ id: "claude:1", where: "win", error: expired }),
+    silent("claude:2"), silent("claude:3"), silent("claude:4")], "m-hub");
+  const other = host("runner1", [silent("claude:1")], "m-b1");
+  const rows = withOwnAnswers(local, [row, other]);
+  assert.deepEqual(rows[0]?.result?.accounts.map((a) => [a.id, a.where, a.error ?? a.windows[0]?.usedPct]), [
+    ["claude:1", "wsl", 40], ["claude:1", "acct:x", 40], ["claude:1", "win", expired],
+    ["claude:2", "wsl", refused], ["claude:3", "wsl", NOT_ASKED], ["claude:4", "wsl", NOT_ASKED],
+  ]);
+  assert.deepEqual(rows[1], other);
+  const read = buildModel(dropDuplicateHosts(local, rows), NOW).accounts.find((a) => a.id === "claude:1");
+  assert.equal(read?.leftPct, 60);
+  assert.ok(read.hosts.includes("hub") && read.hosts.includes("runner1"), read.hosts.join(", "));
+});
+
+test("the row's own answer stands over this host's", () => {
+  const local = host("hub-laptop", [acct({ id: "claude:1", windows: [{ name: "week", usedPct: 40 }] })], "m-hub");
+  const row = host("hub", [acct({ id: "claude:1", windows: [{ name: "week", usedPct: 55 }] })], "m-hub");
+  assert.deepEqual(withOwnAnswers(local, [row]), [row]);
+  assert.deepEqual(withOwnAnswers({ host: "hub-laptop", error: "no node" }, [row]), [row]);
 });
 
 test("machines.txt rows and a probe's exit read as a host's result or a reason", () => {
