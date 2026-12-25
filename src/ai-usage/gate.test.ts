@@ -82,6 +82,7 @@ test("another host asks only for what was not answered, and a second collection 
   assert.deepEqual(asked([probe("hub", [refused])]), ["claude:a"]);
   assert.deepEqual(asked([probe("hub", [expired])]), []);
   assert.deepEqual(skips({ roundAt: NOW - 5_000, until: {} }, NOW), [ALL]);
+  assert.deepEqual(skips({ roundAt: NOW - 2 * 60_000, until: {} }, NOW), [ALL], "this host's minute and then the others' are one collection");
   assert.deepEqual(skips({ roundAt: NOW - 10 * 60_000, until: {} }, NOW), [], "a collection that died does not block the next");
 });
 

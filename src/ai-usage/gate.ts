@@ -18,8 +18,9 @@ export const ASK_EVERY_MS = 15 * MIN;
 export const BACK_OFF_MS = 30 * MIN;
 /** The longest wait a refusal can ask for: the wait is kept on disk, and a nonsense one must not silence an account. */
 export const MAX_WAIT_MS = 24 * 60 * MIN;
-/** A collection that began this recently may still be asking. */
-const ROUND_MS = MIN;
+/** A collection that began this recently may still be asking: this host's probe, then the others', a minute each at most
+ * (collect.ts HOST_TIMEOUT_MS), and some room. */
+const ROUND_MS = 3 * MIN;
 /** Stands for every Claude account. */
 export const ALL = "*";
 
