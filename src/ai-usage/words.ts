@@ -15,6 +15,7 @@
 //
 // Pure: a model in, words out.
 
+import { isLimited } from "./probe.ts";
 import { dayClock, localInstants } from "../lib/formats.ts";
 import { roughly } from "./burn.ts";
 import type { LastRead } from "./forecast.ts";
@@ -176,7 +177,13 @@ export const AWAY_WORD = "not signed in";
 export function awayWhy(a: AccountView): string {
   if (a.hosts.length === 0) return a.away?.unsure === true ? "not found on the hosts read" : AWAY_WORD;
   if (a.error === undefined) return "no usage reported now";
-  return a.error.startsWith("access token expired") ? "access token expired" : "could not be read now";
+  return a.error.startsWith("access token expired") ? "access token expired" : isLimited(a.error) ? "usage lookups rate-limited" : "could not be read now";
+}
+
+/** Said of an account whose reading is a little old because the provider refuses to be asked again so soon. */
+export function heldLine(a: AccountView, now: number): string | undefined {
+  if (a.held === undefined) return undefined;
+  return `read ${agoRough(a.held.readAt, now)}${isLimited(a.held.error) ? ": usage lookups are rate-limited now, sessions are not" : ""}`;
 }
 
 /** The last reading the views quote: the week's, else the tightest window's. */
