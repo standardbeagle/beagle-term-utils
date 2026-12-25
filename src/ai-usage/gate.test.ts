@@ -33,7 +33,7 @@ test("the wait a refused lookup asks for reaches the gate, whatever the host's c
   try {
     writeFileSync(join(dir, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "made-up" } }));
     writeFileSync(join(dir, "state.json"), JSON.stringify({ oauthAccount: { accountUuid: "a" } }));
-    // The answer's clock is years from this host's; the date form counts from the answer's.
+    // The answer's clock is days behind this host's; the date form counts from the answer's.
     const headers = { date: new Date(NOW).toUTCString(), "retry-after": new Date(NOW + 3 * H).toUTCString() };
     t.mock.method(globalThis, "fetch", () => Promise.resolve(new Response("{}", { status: 429, headers })));
     const a = await claude({ dir, state: join(dir, "state.json"), where: "wsl" });
