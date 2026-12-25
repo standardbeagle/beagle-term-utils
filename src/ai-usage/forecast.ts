@@ -291,7 +291,7 @@ export function forecastClaude(samples: readonly Sample[], current: readonly Cur
     else list.push(s);
   }
   for (const list of byId.values()) list.sort((a, b) => a.at - b.at);
-  // One host read again is not recorded (collect.ts), but use it shows is use. Only a rise: an unchanged one
+  // A reading on screen may not be in the record yet, but use it shows is use. Only a rise: an unchanged one
   // may be that host's last answer again, and another view may have recorded a later reading than this one's.
   for (const c of current) {
     const last = byId.get(c.id)?.at(-1);

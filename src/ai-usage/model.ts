@@ -153,6 +153,26 @@ export function dropDuplicateHosts(local: HostProbe, remote: readonly HostProbe[
   return covered ? [...remote] : [local, ...remote];
 }
 
+/** The rows of a round, with this machine's own row given what the local probe was told. This host asks about Claude
+ * first and tells every later probe not to ask again (gate.ts), its own row included, and that row then stands for the
+ * machine (dropDuplicateHosts): without this the answer would be dropped. An account signed in twice here has one answer,
+ * the best; an expired sign-in is none, since it says nothing about the others. */
+export function withOwnAnswers(local: HostProbe, remote: readonly HostProbe[]): HostProbe[] {
+  const mine = local.result;
+  if (mine === undefined) return [...remote];
+  const answers = new Map<string, Account>();
+  for (const a of mine.accounts) {
+    if (a.error !== undefined && (a.error === NOT_ASKED || isExpired(a.error))) continue;
+    const seen = answers.get(a.id);
+    if (seen === undefined || quality(a) > quality(seen)) answers.set(a.id, a);
+  }
+  const answered = (a: Account): Account => {
+    const own = a.error === NOT_ASKED ? answers.get(a.id) : undefined;
+    return own === undefined ? a : { ...own, where: a.where };
+  };
+  return remote.map((r) => (r.result?.machineId === mine.machineId ? { ...r, result: { ...r.result, accounts: r.result.accounts.map(answered) } } : r));
+}
+
 export function buildModel(probes: readonly HostProbe[], at: number, here?: string): UsageModel {
   return {
     at,

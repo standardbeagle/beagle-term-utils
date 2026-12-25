@@ -153,7 +153,7 @@ test("the first reading after a long gap: the new week's use is no older than th
   assert.ok(f.nearPctPerHour > 5, `10% in the last hour: ${String(f.nearPctPerHour)}`);
 });
 
-test("one host read again is not recorded, but a rise it shows is a switch", () => {
+test("a reading not recorded yet counts when it shows a rise: a switch", () => {
   const s = [...readings("alice", 10, 100, (ago) => 80 - 4 * ago), ...readings("bob", 10, 120, () => 20)].filter((x) => x.at < NOW);
   assert.equal(must(forecastClaude(s, [now("alice", 80, 100), now("bob", 25, 120)], NOW)).inUse, "claude:bob");
   const behind = must(forecastClaude(s, [now("alice", 60, 100), now("bob", 20, 120)], NOW));

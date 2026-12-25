@@ -7,7 +7,7 @@ import { isRecord, parseJson } from "../lib/json.ts";
 import { type MachineRow, readMachines } from "../lib/machines.ts";
 import { run } from "../lib/proc.ts";
 import { readConfig } from "../lib/config.ts";
-import { buildModel, dropDuplicateHosts, hereHost, type HostProbe, type UsageModel, withBurn } from "./model.ts";
+import { buildModel, dropDuplicateHosts, hereHost, type HostProbe, type UsageModel, withBurn, withOwnAnswers } from "./model.ts";
 import { afterRound, ALL, asked, readAsks, skips, writeAsks } from "./gate.ts";
 import { recordEstimates } from "./estimates.ts";
 import { readNames, recordNames } from "./names.ts";
@@ -66,8 +66,8 @@ export async function collect(): Promise<UsageModel> {
   // This host first: what its own sign-ins answer for, no other host asks again.
   const here = await probeHere(probeSource(skip));
   const rest = probeSource([...skip, ...asked([here])]);
-  const there = await Promise.all(readMachines().map((m) => probeRow(m, rest)));
-  if (mine) writeAsks(afterRound(asks, [here, ...there], Date.now()));
+  const there = withOwnAnswers(here, await Promise.all(readMachines().map((m) => probeRow(m, rest))));
+  if (mine) writeAsks(afterRound(readAsks(), [here, ...there], Date.now()));
   last = { here, there };
   return withRecord(buildModel(dropDuplicateHosts(here, there), Date.now(), hereHost(here, there)));
 }
@@ -83,20 +83,31 @@ function withRecord(m: UsageModel): UsageModel {
   return out;
 }
 
-/** Probe one host again and rebuild the model with its new answer, the other hosts as last read. */
+/** Probe one host again and rebuild the model with its new answer, the other hosts as last read. It asks about Claude
+ * under the same limit as a round (gate.ts), and what it was told counts for the next one. */
 export async function recheck(host: string): Promise<UsageModel | Error> {
   if (last === undefined) return new Error("nothing collected yet");
-  const source = probeSource(skips(readAsks(), Date.now()));
-  if (host === last.here.host) {
-    last = { ...last, here: await probeHere(source) };
-  } else {
-    const row = readMachines().find((m) => m.label === host);
-    if (row === undefined) return new Error(`${host} is not in the machines list`);
-    const probe = await probeRow(row, source);
-    const prev = last;
-    last = { here: prev.here, there: prev.there.map((p) => (p.host === host ? probe : p)) };
-  }
-  // Not recorded: the other hosts' answers are the last round's, and stamping them now would flatten their rates.
+  // This machine is probed here, whatever its row is called and whether or not ssh reaches it. A row can carry its name
+  // and be another machine.
+  const machine = last.there.find((p) => p.host === host)?.result?.machineId;
+  const other = machine !== undefined && last.here.result !== undefined && machine !== last.here.result.machineId;
+  const own = !other && (host === last.here.host || host === hereHost(last.here, last.there));
+  const row = own ? undefined : readMachines().find((m) => m.label === host);
+  if (!own && row === undefined) return new Error(`${host} is not in the machines list`);
+  const now = Date.now();
+  const asks = readAsks();
+  const skip = skips(asks, now);
+  const mine = !skip.includes(ALL);
+  if (mine) writeAsks({ ...asks, roundAt: now });
+  const source = probeSource(skip);
+  const probe = row === undefined ? await probeHere(source) : await probeRow(row, source);
+  const at = Date.now();
+  if (mine) writeAsks(afterRound(readAsks(), [probe], at));
+  // Recorded, since the next round leaves an account just asked for alone and shows its last recorded reading. This host's
+  // answer only: the others' are the last round's, and stamping them now would flatten their rates.
+  recordSamples(samplesOf(buildModel([probe], at)), at);
+  // Read after the wait: a round may have ended meanwhile. This machine's row stands for it (dropDuplicateHosts), so it gets the answer too.
+  last = { here: own ? probe : last.here, there: last.there.map((p) => (p.host === host ? { ...probe, host } : p)) };
   const m = buildModel(dropDuplicateHosts(last.here, last.there), Date.now(), hereHost(last.here, last.there));
   const { claudeOrder: order, claudeAccounts: declared } = readConfig();
   return withBurn(m, readSamples(), m.at, { order, declared, known: readNames() });
