@@ -37,6 +37,8 @@ export interface Account {
   readonly where: string;
   readonly windows: readonly UsageWindow[];
   readonly error?: string;
+  /** How long the refusal in `error` asked to be left alone (Retry-After). A length, not a moment: hosts' clocks differ. */
+  readonly retryAfterMs?: number;
 }
 
 export interface ProbeResult {
@@ -104,10 +106,20 @@ function opt<K extends string, V>(key: K, v: V | undefined): Partial<Record<K, V
 
 class HttpError extends Error {
   readonly status: number;
-  constructor(status: number, body: string) {
+  readonly retryAfterMs: number | undefined;
+  constructor(status: number, body: string, retryAfterMs?: number) {
     super(`HTTP ${String(status)}${body === "" ? "" : `: ${body.slice(0, 120)}`}`);
     this.status = status;
+    this.retryAfterMs = retryAfterMs;
   }
+}
+
+/** A Retry-After header, seconds or a date, as a length of time; undefined when there is none, or none ahead. `now` is
+ * the answer's own Date where it has one, so a host's wrong clock does not change the length. */
+export function retryAfterMs(header: string | null, now: number): number | undefined {
+  const v = header?.trim() ?? "";
+  const ms = /^\d+$/.test(v) ? Number(v) * 1000 : Date.parse(v) - now;
+  return Number.isFinite(ms) && ms > 0 ? ms : undefined;
 }
 
 async function http(url: string, headers: Record<string, string>, body?: unknown): Promise<J> {
@@ -118,7 +130,7 @@ async function http(url: string, headers: Record<string, string>, body?: unknown
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   const text = await res.text();
-  if (!res.ok) throw new HttpError(res.status, text.replace(/\s+/g, " ").trim());
+  if (!res.ok) throw new HttpError(res.status, text.replace(/\s+/g, " ").trim(), retryAfterMs(res.headers.get("retry-after"), Date.parse(res.headers.get("date") ?? "") || Date.now()));
   const v: unknown = JSON.parse(text);
   if (!isJ(v)) throw new Error("the usage answer is not a JSON object");
   return v;
@@ -227,7 +239,7 @@ export function claudeConfigs(home: string, where: string, accountsDir?: string)
   return out;
 }
 
-async function claude(c: ClaudeConfig): Promise<Account | undefined> {
+export async function claude(c: ClaudeConfig): Promise<Account | undefined> {
   const where = c.where;
   const creds = o(readJson(join(c.dir, ".credentials.json")), "claudeAiOauth");
   const token = s(creds, "accessToken");
@@ -256,7 +268,7 @@ async function claude(c: ClaudeConfig): Promise<Account | undefined> {
   try {
     return { ...base, windows: claudeWindows(await asked) };
   } catch (e) {
-    return { ...base, windows: [], error: errText(e) };
+    return { ...base, windows: [], error: errText(e), ...opt("retryAfterMs", e instanceof HttpError ? e.retryAfterMs : undefined) };
   }
 }
 

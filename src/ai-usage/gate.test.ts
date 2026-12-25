@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { acct, H, NOW, probe, week } from "./fixture.test-util.ts";
-import { afterRound, ALL, ASK_EVERY_MS, asked, BACK_OFF_MS, readAsks, skips, writeAsks } from "./gate.ts";
-import { NOT_ASKED } from "./probe.ts";
+import { afterRound, ALL, ASK_EVERY_MS, asked, BACK_OFF_MS, MAX_WAIT_MS, readAsks, skips, writeAsks } from "./gate.ts";
+import { claude, NOT_ASKED, retryAfterMs } from "./probe.ts";
 
 const NONE = { roundAt: 0, until: {} };
 const read = acct({ id: "claude:a", windows: [week(40, "2026-12-26T11:00:00Z")] });
@@ -19,6 +19,35 @@ test("an account read is left alone for a while, one refused for longer, whateve
   const no = afterRound(NONE, [probe("x", [expired]), probe("hub", [refused])], NOW);
   assert.deepEqual(skips(no, NOW + BACK_OFF_MS - 1), ["claude:a"]);
   assert.deepEqual(skips(no, NOW + BACK_OFF_MS), []);
+});
+
+test("a refusal that says how long to wait is obeyed, and never shortens the wait", () => {
+  const until = (retry: number) => afterRound(NONE, [probe("hub", [{ ...refused, retryAfterMs: retry }]), probe("x", [refused])], NOW).until;
+  assert.deepEqual(until(3 * H), { "claude:a": NOW + 3 * H });
+  assert.deepEqual(until(1_000), { "claude:a": NOW + BACK_OFF_MS });
+  assert.deepEqual(until(1000 * 24 * H), { "claude:a": NOW + MAX_WAIT_MS }, "a nonsense wait ends");
+});
+
+test("the wait a refused lookup asks for reaches the gate, whatever the host's clock says", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "probe-"));
+  try {
+    writeFileSync(join(dir, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "made-up" } }));
+    writeFileSync(join(dir, "state.json"), JSON.stringify({ oauthAccount: { accountUuid: "a" } }));
+    // The answer's clock is days behind this host's; the date form counts from the answer's.
+    const headers = { date: new Date(NOW).toUTCString(), "retry-after": new Date(NOW + 3 * H).toUTCString() };
+    t.mock.method(globalThis, "fetch", () => Promise.resolve(new Response("{}", { status: 429, headers })));
+    const a = await claude({ dir, state: join(dir, "state.json"), where: "wsl" });
+    assert.ok(a !== undefined);
+    assert.deepEqual(afterRound(NONE, [probe("hub", [a])], NOW).until, { "claude:a": NOW + 3 * H });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Retry-After is seconds or a date; nothing usable is no wait of its own", () => {
+  assert.equal(retryAfterMs("3600", NOW), H);
+  assert.equal(retryAfterMs(new Date(NOW + H).toUTCString(), NOW), H);
+  for (const none of [null, "", "0", "soon", new Date(NOW - H).toUTCString()]) assert.equal(retryAfterMs(none, NOW), undefined);
 });
 
 test("a round that did not ask leaves the wait as it was; an expired token or a network error sets none", () => {
