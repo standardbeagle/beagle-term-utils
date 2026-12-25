@@ -87,7 +87,7 @@ test("a read that answers without a number, or fails, keeps the last one", () =>
   const m = view([probe("hub", [acct({ id: ALICE, label: "alice@example.com" }), acct({ id: BOB, label: "bob@example.com", error: "HTTP 429" })])]);
   const text = renderText(m, NOW);
   assert.match(text, /97% used, last read .*, no usage reported now/);
-  assert.match(text, /96% used, last read .*, could not be read now/);
+  assert.match(text, /96% used, last read .*, usage lookups rate-limited/);
 });
 
 test("past its reset the old number is said as old, and counts for nothing", () => {
