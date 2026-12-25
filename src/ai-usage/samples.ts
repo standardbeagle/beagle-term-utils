@@ -26,7 +26,7 @@ export function samplesFile(env: NodeJS.ProcessEnv = process.env): string {
 /** The readings a model holds: each readable account's windows that have a percentage. */
 export function samplesOf(m: UsageModel): Sample[] {
   return m.accounts.flatMap((a) =>
-    a.error !== undefined || a.away !== undefined
+    a.error !== undefined || a.away !== undefined || a.held !== undefined
       ? []
       : a.windows.flatMap((w) =>
         w.usedPct === undefined

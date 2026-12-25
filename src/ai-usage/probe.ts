@@ -129,6 +129,14 @@ function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/** The error is of a token past its end, which was never tried. */
+export const isExpired = (error: string): boolean => error.startsWith("access token expired");
+
+/** The provider refused the lookup as too frequent; the sign-in and its sessions are fine. */
+export const isLimited = (error: string | undefined): boolean => error?.startsWith("HTTP 429") === true;
+/** The collection said not to ask for this account now (gate.ts). */
+export const NOT_ASKED = "not asked again yet";
+
 const expired = (tool: string, atMs: number | undefined): string | undefined =>
   atMs !== undefined && atMs < Date.now()
     ? `access token expired ${new Date(atMs).toISOString().slice(0, 16)}Z; no new reading until ${tool} next refreshes it`
@@ -237,15 +245,27 @@ async function claude(c: ClaudeConfig): Promise<Account | undefined> {
   };
   const stale = expired("Claude Code", n(creds, "expiresAt"));
   if (stale !== undefined) return { ...base, windows: [], error: stale };
+  const skip = skipped();
+  if (skip.includes("*") || skip.includes(base.id)) return { ...base, windows: [], error: NOT_ASKED };
+  // One account can be signed in twice on a host (WSL and Windows): one lookup answers for both.
+  const asked = lookups.get(base.id) ?? http("https://api.anthropic.com/api/oauth/usage", {
+    Authorization: `Bearer ${token}`,
+    "anthropic-beta": "oauth-2025-04-20",
+  });
+  lookups.set(base.id, asked);
   try {
-    const usage = await http("https://api.anthropic.com/api/oauth/usage", {
-      Authorization: `Bearer ${token}`,
-      "anthropic-beta": "oauth-2025-04-20",
-    });
-    return { ...base, windows: claudeWindows(usage) };
+    return { ...base, windows: claudeWindows(await asked) };
   } catch (e) {
     return { ...base, windows: [], error: errText(e) };
   }
+}
+
+const lookups = new Map<string, Promise<J>>();
+
+/** The Claude accounts not to ask for, set by the line collect.ts puts before this file's source. */
+function skipped(): readonly string[] {
+  const v: unknown = Reflect.get(globalThis, "AI_USAGE_SKIP");
+  return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
 }
 
 // ── Codex / ChatGPT ─────────────────────────────────────────────────────────────────────────────────────────────────

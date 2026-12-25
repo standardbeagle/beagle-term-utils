@@ -32,7 +32,7 @@ import { anyRead, worthUsing, claudeTogether, paceReport, type PaceReport } from
 import type { Tool, UsageWindow } from "./probe.ts";
 import { hostsText } from "./render.ts";
 import { readingTone } from "./status-line.ts";
-import { awayLine, thenWords, waitWords, emptyRough, readingOf, type Reading, shortName, STATE_WORD, togetherLasts, togetherUsed, USE_WORD } from "./words.ts";
+import { awayLine, heldLine, thenWords, waitWords, emptyRough, readingOf, type Reading, shortName, STATE_WORD, togetherLasts, togetherUsed, USE_WORD } from "./words.ts";
 
 /** Anthropic's usage meter: warning from 75% used, critical from 90%, for a window that has no pace line. */
 const WARN_USED = 75;
@@ -220,7 +220,7 @@ function detailRow(a: AccountView, now: number, m: UsageModel, opts: PanelOption
   const sw = picked ? html`` : switchButton(a, opts, m.here);
   return html`<tr id="acct-${token(a.id)}" data-row ${filterValues(a)}>
 <th scope="row">${nameOf(a)}${a.plan === undefined ? "" : html` <span class="plan">${a.plan}</span>`}${picked ? html` <span class="tag pick">use now</span>` : ""}${inUseHere(a, m.here) ? html` <span class="tag">signed in here</span>` : ""}${extra === undefined ? "" : html`<div class="muted">${extra.name} ${extra.remaining}</div>`}</th>
-${cell("State", state)}
+${cell("State", a.held === undefined ? state : html`${state ?? ""}<div class="muted">${heldLine(a, now) ?? ""}</div>`)}
 ${cell("Runs out", r.emptyAt === undefined ? undefined : r.emptyFrom !== undefined ? html`<span class="${stateLevel(r, now)}">in ${emptyRough(r, now)}</span>${r.next === undefined ? "" : html` <span class="muted">· ${timed(thenWords(r, now).slice(2), [r.nextAt], now)}</span>`}` : html`<span class="${stateLevel(r, now)}">~${localTime(roughly(r.emptyAt), now)}</span> <span class="muted">· ${inTime(roughly(r.emptyAt), now, "")}</span>`)}
 ${cell("Refills", refills)}
 ${cell("Goes unused", waste === undefined ? undefined : html`<span class="${waste.pct >= WASTE_PCT ? "info" : ""}">~${String(waste.pct)}%</span>`)}

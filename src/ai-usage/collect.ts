@@ -8,6 +8,7 @@ import { type MachineRow, readMachines } from "../lib/machines.ts";
 import { run } from "../lib/proc.ts";
 import { readConfig } from "../lib/config.ts";
 import { buildModel, dropDuplicateHosts, hereHost, type HostProbe, type UsageModel, withBurn } from "./model.ts";
+import { afterRound, ALL, asked, readAsks, skips, writeAsks } from "./gate.ts";
 import { recordEstimates } from "./estimates.ts";
 import { readNames, recordNames } from "./names.ts";
 import { readSamples, recordSamples, samplesOf } from "./samples.ts";
@@ -48,12 +49,25 @@ function probeRow(m: MachineRow, source: string): Promise<HostProbe> {
   return probeOn(m.label, "ssh", ["-o", "ConnectTimeout=8", "-o", "BatchMode=yes", m.target, REMOTE], source);
 }
 
+/** The probe, told which Claude accounts not to ask for (gate.ts). */
+export function probeSource(skip: readonly string[]): string {
+  return `globalThis.AI_USAGE_SKIP = ${JSON.stringify(skip)};\n${readFileSync(PROBE_FILE, "utf8")}`;
+}
+
 /** The last full collection, which a re-check of one host updates. */
 let last: { readonly here: HostProbe; readonly there: readonly HostProbe[] } | undefined;
 
 export async function collect(): Promise<UsageModel> {
-  const source = readFileSync(PROBE_FILE, "utf8");
-  const [here, there] = await Promise.all([probeHere(source), Promise.all(readMachines().map((m) => probeRow(m, source)))]);
+  const now = Date.now();
+  const asks = readAsks();
+  const skip = skips(asks, now);
+  const mine = !skip.includes(ALL);
+  if (mine) writeAsks({ ...asks, roundAt: now });
+  // This host first: what its own sign-ins answer for, no other host asks again.
+  const here = await probeHere(probeSource(skip));
+  const rest = probeSource([...skip, ...asked([here])]);
+  const there = await Promise.all(readMachines().map((m) => probeRow(m, rest)));
+  if (mine) writeAsks(afterRound(asks, [here, ...there], Date.now()));
   last = { here, there };
   return withRecord(buildModel(dropDuplicateHosts(here, there), Date.now(), hereHost(here, there)));
 }
@@ -72,7 +86,7 @@ function withRecord(m: UsageModel): UsageModel {
 /** Probe one host again and rebuild the model with its new answer, the other hosts as last read. */
 export async function recheck(host: string): Promise<UsageModel | Error> {
   if (last === undefined) return new Error("nothing collected yet");
-  const source = readFileSync(PROBE_FILE, "utf8");
+  const source = probeSource(skips(readAsks(), Date.now()));
   if (host === last.here.host) {
     last = { ...last, here: await probeHere(source) };
   } else {

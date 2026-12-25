@@ -194,7 +194,8 @@ export function accountPace(a: AccountView, now: number): AccountPace | undefine
   };
   // No live reading: what was last read is said (words.ts), and no pace is made of it.
   if (a.away !== undefined) return { ...base, windows: [], state: "unknown", roomPct: 0, blocked: false, why: awayLine(a, now) };
-  const blocked = a.windows.some((w) => leftOf(w) === 0);
+  // One model's share used up (Fable's) does not stop the account.
+  const blocked = a.windows.some((w) => w.scope === undefined && leftOf(w) === 0);
   if (a.error !== undefined) return { ...base, state: "unknown", roomPct: 0, blocked, why: a.error };
   let worst: WindowPace | undefined;
   for (const w of a.windows.filter(isWeekly)) {

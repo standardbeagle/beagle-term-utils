@@ -10,7 +10,7 @@ import { readConfig } from "../lib/config.ts";
 import { onPath, SWITCH_COMMAND } from "./act.ts";
 import { readNotes } from "./notes.ts";
 import { renderPanel } from "./panel.ts";
-import { AWAY_WORD, awayLine, awayShort, awayWhy, inRough, LEGEND, pickState, readingOf, type Reading, shortName, togetherLine, usedBar, usedLine, waitWords, whenLine } from "./words.ts";
+import { AWAY_WORD, awayLine, awayShort, awayWhy, heldLine, inRough, LEGEND, pickState, readingOf, type Reading, shortName, togetherLine, usedBar, usedLine, waitWords, whenLine } from "./words.ts";
 
 export function toneOf(leftPct: number | undefined): Tone {
   if (leftPct === undefined) return "muted";
@@ -103,6 +103,8 @@ export function renderText(m: UsageModel, now: number): string {
       }
       if (a.error !== undefined) lines.push(`      ! ${localInstants(a.error, now)}`);
       else if (r.pace !== undefined && said !== "") lines.push(`      ${said}`);
+      const held = heldLine(a, now);
+      if (held !== undefined) lines.push(`      ${held}`);
       for (const w of a.windows) {
         const left = leftOf(w);
         const paced = r.pace !== undefined && w.name === r.window;

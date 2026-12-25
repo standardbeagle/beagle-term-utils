@@ -1,9 +1,9 @@
 // Every AI account the fleet is signed in to, once each, with how much of each usage window is left.
 
-import { asReported, type Away, byName, isDeclared, withLastRead } from "./away.ts";
+import { asReported, type Away, byName, heldReading, isDeclared, withLastRead } from "./away.ts";
 import { type Burn, burnOf, type Sample } from "./burn.ts";
 import { BLOCKING_WINDOW, type ClaudeForecast, type Estimate, forecastClaude, type ForecastOptions, type LastRead, orderRank } from "./forecast.ts";
-import type { Account, ProbeResult, Tool, UsageWindow } from "./probe.ts";
+import { type Account, isExpired, type ProbeResult, type Tool, type UsageWindow } from "./probe.ts";
 
 export interface HostProbe {
   /** The machines.txt label, or this host's name when it has no row. */
@@ -29,6 +29,9 @@ export interface AccountView extends Account {
   readonly declared?: true;
   /** No live reading this time: `windows` hold what was last read (away.ts). */
   readonly away?: Away;
+  /** The provider refused this read as too frequent, and `windows` are the last reading, recent enough to stand for now
+   * (away.ts heldReading): when that was, and what the refusal said. */
+  readonly held?: { readonly readAt: number; readonly error: string };
 }
 
 /** What the Claude forecast says about one account. */
@@ -90,8 +93,10 @@ export function bindingWindow(windows: readonly UsageWindow[]): UsageWindow | un
   return best;
 }
 
+/** A sign-in that was tried says more than one whose token had run out: its answer is the account's, not the host's. */
 function quality(a: Account): number {
-  return (a.error === undefined ? 1000 : 0) + a.windows.length * 10 + (a.label.includes("@") ? 1 : 0);
+  const read = a.error === undefined ? 1000 : isExpired(a.error) ? 0 : 500;
+  return read + a.windows.length * 10 + (a.label.includes("@") ? 1 : 0);
 }
 
 function placeOf(host: string, where: string): string {
@@ -201,7 +206,13 @@ function blockOf(a: AccountView): { blockedUntil?: number } {
 /** The model with what the recorded readings say about the time ahead: for the Claude accounts one forecast together
  * (forecast.ts), for every other account the burn on its binding window (burn.ts). */
 export function withBurn(m: UsageModel, samples: readonly Sample[], now: number, opts: ForecastOptions = {}): UsageModel {
-  const present = asReported(m.accounts).map((a) => byName(a, opts.known ?? new Map()));
+  const present = asReported(m.accounts).map((a) => byName(a, opts.known ?? new Map())).map((a) => {
+    const held = heldReading(a, samples, now);
+    if (held === undefined) return a;
+    const binding = bindingWindow(held.windows);
+    const leftPct = binding === undefined ? undefined : leftOf(binding);
+    return { ...held, ...(binding === undefined ? {} : { binding }), ...(leftPct === undefined ? {} : { leftPct }) };
+  });
   const declared = opts.declared ?? [];
   const all = withLastRead(present, samples, opts.known ?? new Map(), now, m.hostErrors.length > 0, declared);
   const current = present.filter((a) => a.tool === "claude").map((a) => {

@@ -3,6 +3,8 @@
 //   Live       the last refresh read it: its number is one of now
 //   Stale      it is signed in, but the last refresh got no number: its access token has expired, the read was refused or
 //              failed. The stored reading is shown, with its age and the reason
+//              (refused only as too frequent, HTTP 429, with a reading under an hour old: that reading still stands, as
+//              Live, and its age is said: away.ts heldReading)
 //   Out        signed in on no host that was read: the same, "not signed in"
 //   ResetSince as Stale or Out, and its reset has passed since the last reading: "should have reset ...; not read since"
 //

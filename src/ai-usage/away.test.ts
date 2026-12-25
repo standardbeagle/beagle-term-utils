@@ -121,3 +121,37 @@ test("many signed-out accounts do not push the tooltip past its bound", () => {
   assert.match(text, /\+7 more without a live reading/);
   assert.match(text, /as of /);
 });
+
+const LIMITED = "HTTP 429: rate_limit_error (Rate limited. Please try again later.)";
+const EXPIRED = "access token expired 2026-12-18T01:00Z; no new reading until Claude Code next refreshes it";
+const reading = (minutesAgo: number, resetsAt = NOW + 3 * DAY): Sample[] => [
+  { at: NOW - minutesAgo * 60_000, id: "claude:dana", window: "week", usedPct: 60, resetsAt },
+  { at: NOW - minutesAgo * 60_000, id: "claude:dana", window: "Fable \u00b7 week", usedPct: 100, resetsAt },
+];
+/** One account: its token has run out on the first host, and the provider refuses the second as too frequent. */
+const limited = (samples: Sample[], error = LIMITED): UsageModel => withBurn(buildModel([
+  probe("first", [acct({ id: "claude:dana", label: "dana@example.com", error: EXPIRED })]),
+  probe("hub", [acct({ id: "claude:dana", label: "dana@example.com", error })]),
+], NOW, "hub"), samples, NOW, { known: new Map([["claude:dana", "dana@example.com"]]) });
+
+test("a read refused as too frequent keeps a recent reading in use, and says how old it is", () => {
+  const m = limited(reading(9));
+  const report = paceReport(m, NOW);
+  assert.equal(report.pick ?? report.fallback, "claude:dana");
+  assert.equal(m.accounts[0]?.leftPct, 40, "the week binds, not Fable's share");
+  const text = renderText(m, NOW);
+  assert.match(text, /read ~9m ago: usage lookups are rate-limited now, sessions are not/);
+  assert.doesNotMatch(text, /no Claude account has a live reading|access token expired/);
+  assert.deepEqual(samplesOf(m), [], "an old reading is not recorded as a new one");
+  const again = withBurn(m, reading(9), NOW + 2 * 3_600_000, { known: new Map([["claude:dana", "dana@example.com"]]) });
+  assert.equal(again.accounts[0]?.held, undefined, "it stands for an hour, not for ever");
+  assert.notEqual(again.accounts[0]?.away, undefined);
+});
+
+test("an old reading, one from before a reset, or another failure does not stand for now", () => {
+  for (const m of [limited(reading(61)), limited(reading(9, NOW - 60_000)), limited(reading(9), "HTTP 401 (sign-in rejected)")]) {
+    assert.equal(m.accounts[0]?.held, undefined);
+    assert.equal(m.accounts[0]?.leftPct, undefined);
+  }
+  assert.match(renderText(limited(reading(61)), NOW), /usage lookups rate-limited/, "the sign-in that was tried says why");
+});
