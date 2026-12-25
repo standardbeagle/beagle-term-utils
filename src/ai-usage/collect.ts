@@ -87,14 +87,16 @@ function withRecord(m: UsageModel): UsageModel {
 export async function recheck(host: string): Promise<UsageModel | Error> {
   if (last === undefined) return new Error("nothing collected yet");
   const source = probeSource(skips(readAsks(), Date.now()));
-  if (host === last.here.host) {
-    last = { ...last, here: await probeHere(source) };
-  } else {
-    const row = readMachines().find((m) => m.label === host);
-    if (row === undefined) return new Error(`${host} is not in the machines list`);
+  // A row first: it stands for its machine (dropDuplicateHosts), also where it carries this host's own name.
+  const row = readMachines().find((m) => m.label === host);
+  if (row !== undefined) {
     const probe = await probeRow(row, source);
     const prev = last;
     last = { here: prev.here, there: prev.there.map((p) => (p.host === host ? probe : p)) };
+  } else if (host === last.here.host) {
+    last = { ...last, here: await probeHere(source) };
+  } else {
+    return new Error(`${host} is not in the machines list`);
   }
   // Not recorded: the other hosts' answers are the last round's, and stamping them now would flatten their rates.
   const m = buildModel(dropDuplicateHosts(last.here, last.there), Date.now(), hereHost(last.here, last.there));
