@@ -2,8 +2,9 @@
 // while (HTTP 429) when there are many. Every ai-usage on this machine (the status item, each open panel, a one-off run)
 // collects on its own, and an account is signed in on many hosts, so the limit is kept here, in one file they share:
 //   ~/.local/state/fleet-views/ai-usage-claude-asks.json   (XDG_STATE_HOME respected)
-// An account is asked for once in ASK_EVERY_MS, and not for BACK_OFF_MS after a refusal. In between, its last reading
-// stands, with its age said (away.ts heldReading). Only one collection at a time asks about Claude at all.
+// An account is asked for once in ASK_EVERY_MS, and not for BACK_OFF_MS after a refusal, or for as long as the refusal
+// itself asked for (Retry-After) when that is longer, a day at most. In between, its last reading
+// stands while it is recent, with its age said (away.ts heldReading). Only one collection at a time asks about Claude at all.
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -15,6 +16,8 @@ import { isExpired, isLimited, NOT_ASKED } from "./probe.ts";
 const MIN = 60_000;
 export const ASK_EVERY_MS = 15 * MIN;
 export const BACK_OFF_MS = 30 * MIN;
+/** The longest wait a refusal can ask for: the wait is kept on disk, and a nonsense one must not silence an account. */
+export const MAX_WAIT_MS = 24 * 60 * MIN;
 /** A collection that began this recently may still be asking. */
 const ROUND_MS = MIN;
 /** Stands for every Claude account. */
@@ -77,7 +80,8 @@ export function afterRound(a: Asks, probes: readonly HostProbe[], now: number): 
     const read = reads.find((x) => x.error === undefined);
     if (read === undefined) {
       // Another failure (a network error, a rejected sign-in) is no reason to wait.
-      if (reads.some((x) => isLimited(x.error))) until[id] = now + BACK_OFF_MS;
+      const refusals = reads.filter((x) => isLimited(x.error));
+      if (refusals.length > 0) until[id] = now + Math.min(MAX_WAIT_MS, Math.max(BACK_OFF_MS, ...refusals.map((x) => x.retryAfterMs ?? 0)));
       continue;
     }
     // A reset in between is worth a look at once.
