@@ -44,3 +44,9 @@ test("with the old rule a failed read hides the stored reading", { skip: !has &&
   assert.notEqual(r.code, 0, r.out);
   assert.match(r.out, /VIOLATION invariant a-stored-reading-is-shown /);
 });
+
+test("without the notice an account fills up unseen", { skip: !has && "needs statewalk" }, () => {
+  const r = check("unprotected/last-reading-silent.kdl");
+  assert.notEqual(r.code, 0, r.out);
+  assert.match(r.out, /VIOLATION invariant unknown-is-said /);
+});

@@ -6,7 +6,7 @@
 
 import type { Sample } from "./burn.ts";
 import type { AccountView } from "./model.ts";
-import { isLimited, NOT_ASKED, type Tool, type UsageWindow } from "./probe.ts";
+import { isExpired, isLimited, NOT_ASKED, type Tool, type UsageWindow } from "./probe.ts";
 
 /** An account without a live reading: `error` and `hosts` of its view say why. */
 export interface Away {
@@ -49,6 +49,12 @@ export function byName(a: AccountView, names: ReadonlyMap<string, string>): Acco
   return name === undefined ? a : { ...a, label: name };
 }
 
+/** Its sign-in works, but nothing was read of it for longer than HELD_MS: how full it is now is unknown, and sessions may
+ * still be filling it. An expired access token is not this: no session is using that sign-in. */
+export function isStale(a: AccountView): boolean {
+  return a.away?.readAt !== undefined && a.hosts.length > 0 && a.error !== undefined && !isExpired(a.error);
+}
+
 /** Signed in on no host that was read: gone, where one that is there but could not be read is only not known now. */
 export function isGone(a: AccountView): boolean {
   return a.away !== undefined && a.hosts.length === 0;
@@ -73,7 +79,7 @@ export function asReported(accounts: readonly AccountView[]): AccountView[] {
 }
 
 /** How old a reading may be and still stand for now when the provider only refuses to be asked again so soon. */
-export const HELD_MS = 3_600_000;
+export const HELD_MS = 30 * 60_000;
 
 /** `a` with its last reading, where this read was refused as too frequent (HTTP 429) or not made so as not to be (gate.ts),
  * and that reading is recent: the

@@ -3,12 +3,14 @@ import { test } from "node:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { applyOp, type AlertBook, planAlerts } from "../lib/alerts.ts";
 import { usageAlerts } from "./alerts.ts";
 import type { Sample } from "./burn.ts";
 import { buildModel, withBurn, type UsageModel } from "./model.ts";
 import { recordNames } from "./names.ts";
 import { paceReport } from "./pace.ts";
 import { renderPanel } from "./panel.ts";
+import { NOT_ASKED } from "./probe.ts";
 import { renderText, statusDetail } from "./render.ts";
 import { prune, samplesOf } from "./samples.ts";
 import { statusRich } from "./status-rich.ts";
@@ -144,14 +146,36 @@ test("a read refused as too frequent keeps a recent reading in use, and says how
   assert.doesNotMatch(text, /no Claude account has a live reading|access token expired/);
   assert.deepEqual(samplesOf(m), [], "an old reading is not recorded as a new one");
   const again = withBurn(m, reading(9), NOW + 2 * 3_600_000, { known: new Map([["claude:dana", "dana@example.com"]]) });
-  assert.equal(again.accounts[0]?.held, undefined, "it stands for an hour, not for ever");
+  assert.equal(again.accounts[0]?.held, undefined, "it stands for half an hour, not for ever");
   assert.notEqual(again.accounts[0]?.away, undefined);
 });
 
 test("an old reading, one from before a reset, or another failure does not stand for now", () => {
-  for (const m of [limited(reading(61)), limited(reading(9, NOW - 60_000)), limited(reading(9), "HTTP 401 (sign-in rejected)")]) {
+  for (const m of [limited(reading(31)), limited(reading(9, NOW - 60_000)), limited(reading(9), "HTTP 401 (sign-in rejected)")]) {
     assert.equal(m.accounts[0]?.held, undefined);
     assert.equal(m.accounts[0]?.leftPct, undefined);
   }
   assert.match(renderText(limited(reading(61)), NOW), /usage lookups rate-limited/, "the sign-in that was tried says why");
+});
+
+test("a signed-in account nobody could read for over half an hour raises one notice, until it is read again", () => {
+  const stale = (m: UsageModel): string[] => usageAlerts(m, NOW, 10).active.filter((a) => a.key.startsWith("stale:")).map((a) => `${a.title} | ${a.summary}`);
+  for (const error of [LIMITED, NOT_ASKED, "fetch failed"]) {
+    assert.match(stale(limited(reading(31), error)).join(), /^Claude dana: usage unknown, it may be nearly empty \| 60% used, last read .* \(~31m ago\)/, error);
+  }
+  assert.deepEqual(stale(limited(reading(29), NOT_ASKED)), [], "between two lookups a recent reading stands");
+  assert.deepEqual(stale(limited(reading(300), EXPIRED)), [], "no session is using an expired sign-in");
+  assert.deepEqual(stale(view()), [], "nor one signed out of");
+
+  let book: AlertBook = {};
+  const refresh = (m: UsageModel): string[] => {
+    const r = usageAlerts(m, NOW, 10);
+    const ops = planAlerts(book, r.active, r.followUp, r.unsure);
+    for (const op of ops) book = applyOp(book, op, NOW, "n-1", true);
+    return ops.map((o) => o.op);
+  };
+  assert.deepEqual(refresh(limited(reading(31))), ["raise"]);
+  assert.deepEqual(refresh(limited(reading(90), NOT_ASKED)), [], "the same gap is said once");
+  assert.deepEqual(refresh(limited(reading(200), EXPIRED)), [], "still unknown when its token runs out meanwhile");
+  assert.deepEqual(refresh(limited(reading(1))), ["clear"]);
 });

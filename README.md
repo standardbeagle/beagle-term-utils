@@ -349,7 +349,9 @@ Inbox (and the phone), filed under this host:
 - `ai-usage`: an account over 90% used in its tightest window (`--alert <percent>`; a paced Claude or Codex account
   whose week reads is left to the pace alert until it is empty), again when it is empty, and "down to N% used" once it
   resets; and a paced account over pace and projected empty an hour or more early ("Claude alice: ~3-6h to
-  empty").
+  empty"); and a signed-in account that could not be read for over half an hour ("Claude alice: usage unknown, it may
+  be nearly empty"), withdrawn when it is read again. A script reads `leftPct` in `--json`: it is there only while the
+  reading is under half an hour old, where `windows` may hold the last known numbers.
 
 One notice per condition, never one per refresh: it is raised once, raised again only when it changes (low → used
 up), and withdrawn (or, for ai-usage, replaced by the reset) when it clears. A refresh that could not read the data
