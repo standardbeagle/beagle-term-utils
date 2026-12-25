@@ -83,21 +83,24 @@ function withRecord(m: UsageModel): UsageModel {
   return out;
 }
 
-/** Probe one host again and rebuild the model with its new answer, the other hosts as last read. */
+/** Probe one host again and rebuild the model with its new answer, the other hosts as last read. It asks about Claude
+ * under the same limit as a round (gate.ts), and what it was told counts for the next one. */
 export async function recheck(host: string): Promise<UsageModel | Error> {
   if (last === undefined) return new Error("nothing collected yet");
-  const source = probeSource(skips(readAsks(), Date.now()));
-  // A row first: it stands for its machine (dropDuplicateHosts), also where it carries this host's own name.
-  const row = readMachines().find((m) => m.label === host);
-  if (row !== undefined) {
-    const probe = await probeRow(row, source);
-    const prev = last;
-    last = { here: prev.here, there: prev.there.map((p) => (p.host === host ? probe : p)) };
-  } else if (host === last.here.host) {
-    last = { ...last, here: await probeHere(source) };
-  } else {
-    return new Error(`${host} is not in the machines list`);
-  }
+  // This machine is probed here, whatever its row is called and whether or not ssh reaches it.
+  const own = host === last.here.host || host === hereHost(last.here, last.there);
+  const row = own ? undefined : readMachines().find((m) => m.label === host);
+  if (!own && row === undefined) return new Error(`${host} is not in the machines list`);
+  const now = Date.now();
+  const asks = readAsks();
+  const skip = skips(asks, now);
+  const mine = !skip.includes(ALL);
+  if (mine) writeAsks({ ...asks, roundAt: now });
+  const source = probeSource(skip);
+  const probe = row === undefined ? await probeHere(source) : await probeRow(row, source);
+  if (mine) writeAsks(afterRound(asks, [probe], Date.now()));
+  // Read after the wait: a round may have ended meanwhile. This machine's row stands for it (dropDuplicateHosts), so it gets the answer too.
+  last = { here: own ? probe : last.here, there: last.there.map((p) => (p.host === host ? { ...probe, host } : p)) };
   // Not recorded: the other hosts' answers are the last round's, and stamping them now would flatten their rates.
   const m = buildModel(dropDuplicateHosts(last.here, last.there), Date.now(), hereHost(last.here, last.there));
   const { claudeOrder: order, claudeAccounts: declared } = readConfig();
