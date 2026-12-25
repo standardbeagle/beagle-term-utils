@@ -66,8 +66,8 @@ test("every declared account is on every surface, whatever became of its sign-in
 
 test("an expired token shows the last reading, its age, its reset and why, never a bare unknown", () => {
   const m = view();
-  assert.match(renderText(m, NOW), /alice@example\.com — box1.*\n +97% used, last read Mon 10:00 \(~6h ago\), access token expired · resets Wed 06:00 \(in ~\d+[hd]\)\n +! access token expired/);
-  assert.match(plain(renderPanel(m, NOW).value), /97% used, last read Mon 10:00 \(~6h ago\), access token expired/);
+  assert.match(renderText(m, NOW), /alice@example\.com — box1.*\n +97% used, last read Mon 10:00 \(~6h ago\), sign-in lapsed · resets Wed 06:00 \(in ~\d+[hd]\)\n +! the sign-in there lapsed Mon 09:00; it is read again once Claude Code is used with this account, or signed in again/);
+  assert.match(plain(renderPanel(m, NOW).value), /97% used, last read Mon 10:00 \(~6h ago\), sign-in lapsed/);
   assert.match(statusText(m, NOW, WIDE), /alice 97% used ~6h ago/);
   assert.match(pinSummary(m, NOW), /alice 97% used ~6h ago/);
   assert.match(statusDetail(m, NOW).join("\n"), /alice@example\.com: 97% used/);
@@ -93,7 +93,7 @@ test("a read that answers without a number, or fails, keeps the last one", () =>
 test("past its reset the old number is said as old, and counts for nothing", () => {
   const now = NOW + 3 * DAY;
   const m = view([probe("hub", [acct({ id: CAROL, label: "carol@example.com", windows: [week(10, "2026-12-30T16:00:00Z")] })]), probe("box1", [expired(ALICE, "alice@example.com")])], now);
-  assert.match(renderText(m, now), /97% used, last read .*, access token expired · should have reset Wed 06:00; not read since/);
+  assert.match(renderText(m, now), /97% used, last read .*, sign-in lapsed · should have reset Wed 06:00; not read since/);
   assert.match(statusText(m, now, WIDE), /alice 97% used before its reset/);
   const t = claudeTogether(m, now);
   assert.deepEqual([t?.count, t?.old, t?.resetSince], [3, 1, 1]);

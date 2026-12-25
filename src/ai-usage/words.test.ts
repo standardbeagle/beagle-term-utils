@@ -13,7 +13,8 @@ import { renderText } from "./render.ts";
 import { ITEM_CHARS, statusText, statusTone, textWidth } from "./status-line.ts";
 import { statusRich } from "./status-rich.ts";
 import { MAX_TITLE, statusTooltip, WRAP } from "./tooltip.ts";
-import { emptyRough, leadOf, MARK, rangeRough, readingOf, togetherLasts, usedBar } from "./words.ts";
+import { zaiRefusal } from "./probe.ts";
+import { emptyRough, errorWords, leadOf, MARK, rangeRough, readingOf, togetherLasts, usedBar } from "./words.ts";
 
 const m = fleet();
 
@@ -205,4 +206,18 @@ test("every surface says its times in the viewer's zone and clock, none in UTC",
   } finally {
     useFormats({ locale: "en-GB", timeZone: "UTC" });
   }
+});
+
+test("a lapsed sign-in says since when and what renews it, in whatever version's words a host reports it", () => {
+  assert.equal(errorWords("access token expired 2026-12-21T09:00Z; no new reading until Claude Code next refreshes it"),
+    "the sign-in there lapsed 2026-12-21T09:00Z; it is read again once Claude Code is used with this account, or signed in again");
+  assert.equal(errorWords("HTTP 429 (rate limited)"), "HTTP 429 (rate limited)", "any other error stays as it is");
+});
+
+test("z.ai's Chinese refusals are said in English, one not known is quoted and called Chinese", () => {
+  const plain = "z.ai has no GLM coding plan for this key";
+  assert.equal(zaiRefusal("当前用户不存在coding plan"), plain);
+  assert.equal(errorWords("no coding plan on this key (z.ai: 当前用户不存在coding plan)"), plain, "from a host that still says it the old way");
+  assert.equal(zaiRefusal("系统繁忙"), "z.ai refused the usage lookup; its reason, in Chinese: 系统繁忙");
+  assert.equal(zaiRefusal("token invalid"), "token invalid");
 });

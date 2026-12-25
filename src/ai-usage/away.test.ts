@@ -144,7 +144,7 @@ test("a read refused as too frequent keeps a recent reading in use, and says how
   assert.equal(m.accounts[0]?.leftPct, 40, "the week binds, not Fable's share");
   const text = renderText(m, NOW);
   assert.match(text, /read ~9m ago: usage lookups are rate-limited now, sessions are not/);
-  assert.doesNotMatch(text, /no Claude account has a live reading|access token expired/);
+  assert.doesNotMatch(text, /no Claude account has a live reading|access token expired|sign-in lapsed/);
   assert.deepEqual(samplesOf(m), [], "an old reading is not recorded as a new one");
   const again = withBurn(m, reading(9), NOW + 2 * 3_600_000, { known: new Map([["claude:dana", "dana@example.com"]]) });
   assert.equal(again.accounts[0]?.held, undefined, "it stands for half an hour, not for ever");
