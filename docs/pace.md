@@ -109,7 +109,7 @@ An account whose access token has expired, or whose read failed, shows what was 
 `97% used, last read Wed 15:18 (~6h ago), access token expired · resets Fri 06:00 (in ~1d)`. The accounts named in
 `claudeAccounts` (config) are listed in every view even when nothing was ever read of them (`never read, not signed
 in`). An earlier reading is never taken for one of now: such an account is not picked, its alert neither goes up nor
-comes down, the estimate for all accounts together says how many it counts by their last reading, and one that has
+comes down (one that is signed in and unread for over half an hour raises a notice that its usage is unknown), the estimate for all accounts together says how many it counts by their last reading, and one that has
 reset since it was last read is left out of the used figure. `models/last-reading.kdl` is that rule as a state model;
 `models/unprotected/last-reading.kdl` is the old one, where a failed read hid the stored number, and it must fail.
 

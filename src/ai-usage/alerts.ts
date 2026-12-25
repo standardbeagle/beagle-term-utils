@@ -1,4 +1,4 @@
-// ai-usage's alerts, two kinds, one notice per account per kind:
+// ai-usage's alerts, three kinds, one notice per account per kind:
 //
 //   low:<id>   an account with less than N% left in its tightest window (--alert N, default 10). Raised when it drops
 //              below N, raised again when it is empty, and replaced by "down to N% used" once it is back above N. A paced
@@ -9,21 +9,25 @@
 //              The episode ends when the account is back under its pace line with no early run-dry projected (replaced
 //              by "back on pace"), or when it is empty (withdrawn: the low alert says so). Between the two (over the
 //              line, the projection eased) the notice stands as it is, so an account near its line does not come and go.
+//   stale:<id> an account that is signed in, but whose last reading is over half an hour old (away.ts isStale): how full it
+//              is now is unknown, and neither of the other two can speak. Raised once per such gap, withdrawn when it is
+//              read again or signed out of (models/last-reading.kdl).
 //
 // An account this refresh could not read keeps whatever it had.
 
-import { isGone } from "./away.ts";
+import { isGone, isStale } from "./away.ts";
 import type { Alert, AlertReading } from "../lib/alerts.ts";
 import { dayClockZone, timesIn } from "../lib/formats.ts";
 import { type AccountView, TOOL_NAME, type UsageModel } from "./model.ts";
 import { accountPace, type AccountPace, EARLY_BY_MS, paceReport } from "./pace.ts";
 import { hostsText } from "./render.ts";
-import { emptyIn, inRough, paceFacts, rateWords, shortName, usedLine, whenLine } from "./words.ts";
+import { awayLine, emptyIn, inRough, paceFacts, rateWords, shortName, usedLine, whenLine } from "./words.ts";
 
 export const DEFAULT_LOW_PERCENT = 10;
 
 const KEY = "low:";
 const PACE_KEY = "pace:";
+const STALE_KEY = "stale:";
 
 function where(a: AccountView, now: number): string {
   const reset = a.binding?.resetsAt;
@@ -126,13 +130,36 @@ export function paceAlerts(m: UsageModel, now: number): AlertReading {
   };
 }
 
-/** Both kinds as one reading, each key answered by the kind that raised it. */
+/** An account nobody has been able to read for over half an hour while it may be in use. */
+export function staleAlerts(m: UsageModel, now: number): AlertReading {
+  const byKey = new Map(m.accounts.filter((a) => !isGone(a)).map((a) => [`${STALE_KEY}${a.id}`, a]));
+  const active: Alert[] = [...byKey].filter(([, a]) => isStale(a)).map(([key, a]) => ({
+    key,
+    sig: "stale",
+    title: `${TOOL_NAME[a.tool]} ${shortName(a.label)}: usage unknown, it may be nearly empty`,
+    summary: `${awayLine(a, now)} · on ${hostsText(a.hosts)}`,
+    severity: "warning",
+  }));
+  const unread = new Set(m.hostErrors.map((e) => e.host));
+  return {
+    active,
+    // Only a reading ends it. A token that expires in the meantime leaves the account as unknown as it was.
+    unsure: (key) => {
+      const a = byKey.get(key);
+      return a === undefined ? unread.size > 0 : a.away !== undefined;
+    },
+    followUp: () => undefined,
+  };
+}
+
+/** All kinds as one reading, each key answered by the kind that raised it. */
 export function usageAlerts(m: UsageModel, now: number, percent: number): AlertReading {
   const low = lowAlerts(m, now, percent);
   const pace = paceAlerts(m, now);
-  const of = (key: string): AlertReading => (key.startsWith(PACE_KEY) ? pace : low);
+  const stale = staleAlerts(m, now);
+  const of = (key: string): AlertReading => (key.startsWith(PACE_KEY) ? pace : key.startsWith(STALE_KEY) ? stale : low);
   return {
-    active: [...low.active, ...pace.active],
+    active: [...low.active, ...pace.active, ...stale.active],
     unsure: (key) => of(key).unsure(key),
     followUp: (key, raised) => of(key).followUp(key, raised),
   };

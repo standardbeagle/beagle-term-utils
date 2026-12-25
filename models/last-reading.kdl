@@ -1,41 +1,56 @@
 // What ai-usage shows of one account it has read before (src/ai-usage/away.ts withLastRead, samples.ts prune).
 //
 //   Live       the last refresh read it: its number is one of now
-//   Stale      it is signed in, but the last refresh got no number: its access token has expired, the read was refused or
-//              failed. The stored reading is shown, with its age and the reason
-//              (refused only as too frequent, HTTP 429, with a reading under an hour old: that reading still stands, as
-//              Live, and its age is said: away.ts heldReading)
+//              (a lookup refused as too frequent, HTTP 429, or not made so as not to be, with a reading under half an
+//              hour old: that reading still stands, as Live, and its age is said: away.ts heldReading)
+//   Stale      it is signed in, but its access token has expired: no session is using it. The stored reading is shown,
+//              with its age and the reason
+//   Unknown    its sign-in works, sessions may be filling it, and nothing was read of it for over half an hour: shown the
+//              same way, and one notice says so (alerts.ts staleAlerts). Seen: an account stood at "84%" for four hours
+//              while it filled up, and no alert came
 //   Out        signed in on no host that was read: the same, "not signed in"
 //   ResetSince as Stale or Out, and its reset has passed since the last reading: "should have reset ...; not read since"
 //
 // `shown` is 1 while a number is on screen, `asNow` 1 while it is presented as a reading of now, `stored` 1 while the
-// reading is in the record. Checked only: the rule is unit-tested in away.test.ts.
-// models/unprotected/last-reading.kdl is this model with the old rule (a failed read hides the number); check must fail.
+// reading is in the record, `warned` 1 while the notice stands. Checked only: the rule is unit-tested in away.test.ts.
+// models/unprotected/last-reading.kdl is this model with the old rule (a failed read hides the number), and
+// models/unprotected/last-reading-silent.kdl the one without the notice; check must fail on both.
 model "last-reading"
 fixture "one-known-account"
 actor "timer" role="timer"
 
 machine "Account" {
     state "Live" initial=#true terminal=#true observe="its number, as read now"
-    state "Stale" terminal=#true observe="N% used, last read <when> (~age), access token expired | could not be read now"
+    state "Stale" terminal=#true observe="N% used, last read <when> (~age), access token expired"
+    state "Unknown" terminal=#true observe="N% used, last read <when> (~age), usage lookups rate-limited | could not be read now; one notice: usage unknown"
     state "Out" terminal=#true observe="N% used, last read <when> (~age), not signed in"
     state "ResetSince" terminal=#true observe="N% used, last read ... should have reset <when>; not read since"
 
     field "shown" type="int" initial="1" observe="a number is shown"
     field "asNow" type="int" initial="1" observe="it is presented as a reading of now"
     field "stored" type="int" initial="1" observe="the last reading is in the record"
+    field "warned" type="int" initial="0" observe="the notice 'usage unknown' stands"
 
     instance "a" initial="Live"
 
     action "readOk" environment=#true description="a refresh reads it" {
         move from="Live" to="Live"
-        move from="Stale" to="Live" { set "shown" "1"; set "asNow" "1"; set "stored" "1"; }
+        move from="Stale" to="Live" { set "shown" "1"; set "asNow" "1"; set "stored" "1"; set "warned" "0"; }
+        move from="Unknown" to="Live" { set "shown" "1"; set "asNow" "1"; set "stored" "1"; set "warned" "0"; }
         move from="Out" to="Live" { set "shown" "1"; set "asNow" "1"; set "stored" "1"; }
-        move from="ResetSince" to="Live" { set "shown" "1"; set "asNow" "1"; set "stored" "1"; }
+        move from="ResetSince" to="Live" { set "shown" "1"; set "asNow" "1"; set "stored" "1"; set "warned" "0"; }
         roles "timer"
     }
-    action "readFails" environment=#true description="its token has expired, or the read is refused" {
+    action "readFails" environment=#true description="its token has expired" {
         move from="Live" to="Stale" { set "shown" "1"; set "asNow" "0"; }
+        roles "timer"
+    }
+    action "halfHourUnread" environment=#true description="its sign-in works, but for half an hour every lookup was refused, failed or not made" {
+        move from="Live" to="Unknown" { set "shown" "1"; set "asNow" "0"; set "warned" "1"; }
+        roles "timer"
+    }
+    action "expiresUnread" environment=#true description="its token expires before it could be read again: as unknown as before" {
+        move from="Unknown" to="Unknown"
         roles "timer"
     }
     action "signedInExpired" environment=#true description="a host is signed in to it again, but its token has expired" {
@@ -45,16 +60,19 @@ machine "Account" {
     action "signedOut" environment=#true description="no host is signed in to it any more" {
         move from="Live" to="Out" { set "asNow" "0"; }
         move from="Stale" to="Out" { set "shown" "1"; }
+        move from="Unknown" to="Out" { set "warned" "0"; }
         roles "timer"
     }
     action "resetPasses" environment=#true description="the reset time of the last reading passes unread" {
         move from="Stale" to="ResetSince"
+        move from="Unknown" to="ResetSince"
         move from="Out" to="ResetSince"
         roles "timer"
     }
     action "prune" environment=#true description="the record is thinned and capped" {
         move from="Live" to="Live"
         move from="Stale" to="Stale"
+        move from="Unknown" to="Unknown"
         move from="Out" to="Out"
         move from="ResetSince" to="ResetSince"
         roles "timer"
@@ -64,3 +82,5 @@ machine "Account" {
 invariant "a-stored-reading-is-shown" "not (a.stored == 1) or a.shown == 1"
 invariant "never-an-old-one-as-now" "a in (Live) or a.asNow == 0"
 invariant "the-last-reading-is-kept" "a.stored == 1"
+invariant "unknown-is-said" "not (a in (Unknown)) or a.warned == 1"
+invariant "the-notice-ends" "not (a in (Live, Out)) or a.warned == 0"
