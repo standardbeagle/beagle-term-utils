@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { isRecord, parseJson } from "../lib/json.ts";
 import type { HostProbe } from "./model.ts";
-import { isExpired, isLimited, NOT_ASKED } from "./probe.ts";
+import { isEmptyAnswer, isExpired, isLimited, NOT_ASKED } from "./probe.ts";
 
 const MIN = 60_000;
 export const ASK_EVERY_MS = 15 * MIN;
@@ -82,6 +82,8 @@ export function afterRound(a: Asks, probes: readonly HostProbe[], now: number): 
       // Another failure (a network error, a rejected sign-in) is no reason to wait.
       const refusals = reads.filter((x) => isLimited(x.error));
       if (refusals.length > 0) until[id] = now + Math.min(MAX_WAIT_MS, Math.max(BACK_OFF_MS, ...refusals.map((x) => x.retryAfterMs ?? 0)));
+      // An answer without limits was an answer: the lookup counted, so the next is due as after a reading.
+      else if (reads.some((x) => isEmptyAnswer(x.error))) until[id] = now + ASK_EVERY_MS;
       continue;
     }
     // A reset in between is worth a look at once.

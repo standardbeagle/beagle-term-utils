@@ -146,6 +146,14 @@ export const isExpired = (error: string): boolean => error.startsWith("access to
 
 /** The provider refused the lookup as too frequent; the sign-in and its sessions are fine. */
 export const isLimited = (error: string | undefined): boolean => error?.startsWith("HTTP 429") === true;
+const NO_LIMITS = "the usage answer holds no limits";
+/** The provider answered, without a single limit in it: nothing was read, and asking again at once would not help. */
+export const isEmptyAnswer = (error: string | undefined): boolean => error?.startsWith(NO_LIMITS) === true;
+/** What such an answer held instead: its field names, never a value. */
+function emptyAnswer(usage: J): string {
+  const fields = Object.entries(usage).map(([k, v]) => (v === null ? `${k} (null)` : k));
+  return `${NO_LIMITS}; its fields: ${fields.length === 0 ? "none" : fields.join(", ").slice(0, 400)}`;
+}
 /** The collection said not to ask for this account now (gate.ts). */
 export const NOT_ASKED = "not asked again yet";
 
@@ -266,7 +274,9 @@ export async function claude(c: ClaudeConfig): Promise<Account | undefined> {
   });
   lookups.set(base.id, asked);
   try {
-    return { ...base, windows: claudeWindows(await asked) };
+    const usage = await asked;
+    const windows = claudeWindows(usage);
+    return windows.length > 0 ? { ...base, windows } : { ...base, windows, error: emptyAnswer(usage) };
   } catch (e) {
     return { ...base, windows: [], error: errText(e), ...opt("retryAfterMs", e instanceof HttpError ? e.retryAfterMs : undefined) };
   }
