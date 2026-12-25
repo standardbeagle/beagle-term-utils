@@ -140,6 +140,21 @@ test("this host's own probe stands in only when no machines.txt row reached it",
   assert.deepEqual(dropDuplicateHosts(local, [host("runner1", [], "m-b1")]).map((p) => p.host), ["hub-laptop", "runner1"]);
 });
 
+test("this host's own reading is kept when its machines.txt row was told not to ask again", () => {
+  const week = [{ name: "week", usedPct: 40 }];
+  const refused = "HTTP 429";
+  const local = host("hub-laptop", [acct({ id: "claude:1", windows: week }), acct({ id: "claude:2", error: refused }), acct({ id: "claude:3", error: NOT_ASKED })], "m-hub");
+  const row = host("hub", [acct({ id: "claude:1", error: NOT_ASKED }), acct({ id: "claude:2", error: NOT_ASKED }), acct({ id: "claude:3", error: NOT_ASKED }), acct({ id: "codex:1", tool: "codex", windows: week })], "m-hub");
+  const other = host("runner1", [acct({ id: "claude:1", error: NOT_ASKED })], "m-b1");
+  const m = buildModel(dropDuplicateHosts(local, [row, other]), NOW);
+  assert.deepEqual(new Map(m.accounts.map((a) => [a.id, a.error ?? a.leftPct])),
+    new Map<string, string | number | undefined>([["claude:1", 60], ["codex:1", 60], ["claude:2", refused], ["claude:3", NOT_ASKED]]));
+  assert.deepEqual(m.hosts, [{ host: "hub" }, { host: "runner1" }]);
+  // The row's own answer is newer than the local probe's (a re-check of the row): it stands.
+  const again = host("hub", [acct({ id: "claude:1", windows: [{ name: "week", usedPct: 55 }] })], "m-hub");
+  assert.equal(buildModel(dropDuplicateHosts(local, [again]), NOW).accounts[0]?.leftPct, 45);
+});
+
 test("machines.txt rows and a probe's exit read as a host's result or a reason", () => {
   assert.deepEqual(parseMachines("# c\n\nbox2 box2\nwinbox winbox win\nlonely\nx # y\n"), [
     { label: "box2", target: "box2" },

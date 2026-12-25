@@ -146,11 +146,17 @@ export function hereHost(local: HostProbe, remote: readonly HostProbe[]): string
   return (localId === undefined ? undefined : remote.find((r) => r.result?.machineId === localId)?.host) ?? local.host;
 }
 
-/** The probe run on this host stands in for its machines.txt row only when no row reached the same machine. */
+/** One probe per machine. The probe run on this host stands in for its machines.txt row when no row reached this machine;
+ * else the row stands, with what the local probe was told of every account the row was not to ask for: this host asks
+ * first and no other asks again (gate.ts), its own row included, so the local probe holds the only answer. */
 export function dropDuplicateHosts(local: HostProbe, remote: readonly HostProbe[]): HostProbe[] {
-  const localId = local.result?.machineId;
-  const covered = localId !== undefined && remote.some((r) => r.result?.machineId === localId);
-  return covered ? [...remote] : [local, ...remote];
+  const mine = local.result;
+  if (mine === undefined || !remote.some((r) => r.result?.machineId === mine.machineId)) return [local, ...remote];
+  const answered = new Map(mine.accounts.filter((a) => a.error !== NOT_ASKED).map((a) => [a.id, a]));
+  return remote.map((r) => (r.result?.machineId !== mine.machineId ? r : {
+    ...r,
+    result: { ...r.result, accounts: r.result.accounts.map((a) => (a.error === NOT_ASKED ? answered.get(a.id) ?? a : a)) },
+  }));
 }
 
 export function buildModel(probes: readonly HostProbe[], at: number, here?: string): UsageModel {
