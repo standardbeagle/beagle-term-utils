@@ -3,7 +3,7 @@
 import { asReported, type Away, byName, heldReading, isDeclared, withLastRead } from "./away.ts";
 import { type Burn, burnOf, type Sample } from "./burn.ts";
 import { BLOCKING_WINDOW, type ClaudeForecast, type Estimate, forecastClaude, type ForecastOptions, type LastRead, orderRank } from "./forecast.ts";
-import { type Account, isExpired, type ProbeResult, type Tool, type UsageWindow } from "./probe.ts";
+import { type Account, isExpired, NOT_ASKED, type ProbeResult, type Tool, type UsageWindow } from "./probe.ts";
 
 export interface HostProbe {
   /** The machines.txt label, or this host's name when it has no row. */
@@ -93,9 +93,10 @@ export function bindingWindow(windows: readonly UsageWindow[]): UsageWindow | un
   return best;
 }
 
-/** A sign-in that was tried says more than one whose token had run out: its answer is the account's, not the host's. */
+/** A sign-in that was tried says more than one whose token had run out: its answer is the account's, not the host's. One
+ * not asked for says less than one that was: the answer, not the silence, is shown. */
 function quality(a: Account): number {
-  const read = a.error === undefined ? 1000 : isExpired(a.error) ? 0 : 500;
+  const read = a.error === undefined ? 1000 : isExpired(a.error) ? 0 : a.error === NOT_ASKED ? 250 : 500;
   return read + a.windows.length * 10 + (a.label.includes("@") ? 1 : 0);
 }
 

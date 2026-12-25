@@ -6,7 +6,7 @@
 
 import type { Sample } from "./burn.ts";
 import type { AccountView } from "./model.ts";
-import { isExpired, isLimited, NOT_ASKED, type Tool, type UsageWindow } from "./probe.ts";
+import { isEmptyAnswer, isExpired, isLimited, NOT_ASKED, type Tool, type UsageWindow } from "./probe.ts";
 
 /** An account without a live reading: `error` and `hosts` of its view say why. */
 export interface Away {
@@ -81,12 +81,12 @@ export function asReported(accounts: readonly AccountView[]): AccountView[] {
 /** How old a reading may be and still stand for now when the provider only refuses to be asked again so soon. */
 export const HELD_MS = 30 * 60_000;
 
-/** `a` with its last reading, where this read was refused as too frequent (HTTP 429) or not made so as not to be (gate.ts),
+/** `a` with its last reading, where this read was refused as too frequent (HTTP 429), answered without limits, or not made so as not to be refused (gate.ts),
  * and that reading is recent: the
  * sign-in works, so the account is read, a little late. A window that has reset since is left out; without the week's,
  * or with nothing recent, undefined. */
 export function heldReading(a: AccountView, samples: readonly Sample[], now: number): AccountView | undefined {
-  if (!isLimited(a.error) && a.error !== NOT_ASKED) return undefined;
+  if (!isLimited(a.error) && !isEmptyAnswer(a.error) && a.error !== NOT_ASKED) return undefined;
   const latest = new Map<string, Sample>();
   for (const s of samples) {
     if (s.id === a.id && s.at <= now && s.at >= now - HELD_MS && s.at >= (latest.get(s.window)?.at ?? 0)) latest.set(s.window, s);

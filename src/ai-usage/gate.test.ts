@@ -44,6 +44,21 @@ test("the wait a refused lookup asks for reaches the gate, whatever the host's c
   }
 });
 
+test("an answer without limits is no reading: it says what it held, and the next lookup waits as after one", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "probe-"));
+  try {
+    writeFileSync(join(dir, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "made-up" } }));
+    writeFileSync(join(dir, "state.json"), JSON.stringify({ oauthAccount: { accountUuid: "empty" } }));
+    t.mock.method(globalThis, "fetch", () => Promise.resolve(new Response(JSON.stringify({ five_hour: null, plan: "secret-value" }))));
+    const a = await claude({ dir, state: join(dir, "state.json"), where: "wsl" });
+    assert.equal(a?.error, "the usage answer holds no limits; its fields: five_hour (null), plan");
+    assert.deepEqual(a.windows, []);
+    assert.deepEqual(afterRound(NONE, [probe("hub", [a])], NOW).until, { "claude:empty": NOW + ASK_EVERY_MS });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("Retry-After is seconds or a date; nothing usable is no wait of its own", () => {
   assert.equal(retryAfterMs("3600", NOW), H);
   assert.equal(retryAfterMs(new Date(NOW + H).toUTCString(), NOW), H);
