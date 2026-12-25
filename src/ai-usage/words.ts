@@ -15,7 +15,7 @@
 //
 // Pure: a model in, words out.
 
-import { isLimited } from "./probe.ts";
+import { isExpired, isLimited } from "./probe.ts";
 import { dayClock, localInstants } from "../lib/formats.ts";
 import { roughly } from "./burn.ts";
 import type { LastRead } from "./forecast.ts";
@@ -104,7 +104,7 @@ export function paceFacts(p: AccountPace): Facts {
 
 export function readingOf(a: AccountView, now: number): Reading {
   if (a.away !== undefined) return { account: a, away: awayLine(a, now), state: awayWhy(a) };
-  if (a.error !== undefined) return { account: a, error: localInstants(a.error, now) };
+  if (a.error !== undefined) return { account: a, error: localInstants(errorWords(a.error), now) };
   const full = a.windows.find((w) => leftOf(w) === 0);
   const p = accountPace(a, now);
   if (p?.pace !== undefined) {
@@ -173,11 +173,23 @@ export function ordered(m: UsageModel, now: number, lead?: Reading): Reading[] {
 
 export const AWAY_WORD = "not signed in";
 
-/** Why an account has no live reading: "not signed in", "access token expired", … */
+const EXPIRED = /^access token expired ?(\S*?Z)?; no new reading until (.+) next refreshes it$/;
+const NO_PLAN = /^no coding plan on this key \(z\.ai: .*\)$/;
+
+/** An account's error for people, its instants still to be put in their zone. What a host said in an older version's words is said the same. */
+export function errorWords(error: string): string {
+  if (NO_PLAN.test(error)) return "z.ai has no GLM coding plan for this key";
+  const m = EXPIRED.exec(error);
+  if (m === null) return error;
+  const [, at, tool = "its tool"] = m;
+  return `the sign-in there lapsed${at === undefined ? "" : ` ${at}`}; it is read again once ${tool} is used with this account, or signed in again`;
+}
+
+/** Why an account has no live reading: "not signed in", "sign-in lapsed", … */
 export function awayWhy(a: AccountView): string {
   if (a.hosts.length === 0) return a.away?.unsure === true ? "not found on the hosts read" : AWAY_WORD;
   if (a.error === undefined) return "no usage reported now";
-  return a.error.startsWith("access token expired") ? "access token expired" : isLimited(a.error) ? "usage lookups rate-limited" : "could not be read now";
+  return isExpired(a.error) ? "sign-in lapsed" : isLimited(a.error) ? "usage lookups rate-limited" : "could not be read now";
 }
 
 /** Said of an account whose reading is a little old because the provider refuses to be asked again so soon. */

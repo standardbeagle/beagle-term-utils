@@ -154,9 +154,15 @@ function emptyAnswer(usage: J): string {
   const fields = Object.entries(usage).map(([k, v]) => (v === null ? `${k} (null)` : k));
   return `${NO_LIMITS}; its fields: ${fields.length === 0 ? "none" : fields.join(", ").slice(0, 400)}`;
 }
+/** z.ai's refusal in English: it answers in Chinese whatever language is asked for. One not known here is quoted, and said to be Chinese. */
+export function zaiRefusal(msg: string): string {
+  if (msg.includes("不存在coding plan")) return "z.ai has no GLM coding plan for this key";
+  return /\p{Script=Han}/u.test(msg) ? `z.ai refused the usage lookup; its reason, in Chinese: ${msg}` : msg;
+}
 /** The collection said not to ask for this account now (gate.ts). */
 export const NOT_ASKED = "not asked again yet";
 
+/** Said by every ai-usage back to the first: hosts run different versions and match its start, so its words stay (errorWords says it to people). */
 const expired = (tool: string, atMs: number | undefined): string | undefined =>
   atMs !== undefined && atMs < Date.now()
     ? `access token expired ${new Date(atMs).toISOString().slice(0, 16)}Z; no new reading until ${tool} next refreshes it`
@@ -476,7 +482,7 @@ async function opencode(home: string): Promise<Account[]> {
       // A refusal is HTTP 200 with success:false ("当前用户不存在coding plan": this user has no coding plan).
       if (r["success"] === false) {
         const msg = s(r, "msg") ?? "refused";
-        throw new Error(msg.includes("不存在coding plan") ? "no coding plan on this key (z.ai: 当前用户不存在coding plan)" : msg);
+        throw new Error(zaiRefusal(msg));
       }
       const d = o(r, "data");
       return list(d, "limits").map((l) => ({

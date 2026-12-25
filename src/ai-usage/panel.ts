@@ -32,7 +32,7 @@ import { anyRead, worthUsing, claudeTogether, paceReport, type PaceReport } from
 import type { Tool, UsageWindow } from "./probe.ts";
 import { hostsText } from "./render.ts";
 import { readingTone } from "./status-line.ts";
-import { awayLine, heldLine, thenWords, waitWords, emptyRough, readingOf, type Reading, shortName, STATE_WORD, togetherLasts, togetherUsed, USE_WORD } from "./words.ts";
+import { awayLine, errorWords, heldLine, thenWords, waitWords, emptyRough, readingOf, type Reading, shortName, STATE_WORD, togetherLasts, togetherUsed, USE_WORD } from "./words.ts";
 
 /** Anthropic's usage meter: warning from 75% used, critical from 90%, for a window that has no pace line. */
 const WARN_USED = 75;
@@ -359,7 +359,7 @@ function hostsAndProviders(m: UsageModel, now: number, opts: PanelOptions): Html
 <div class="hosts">${chips}</div>
 ${down.map((h) => html`<div class="note bad"><b>${h.host}</b> ${h.error ?? ""}</div>`)}
 ${asleep.map((h) => html`<div class="note"><b>${h.host}</b> <span class="muted">asleep by design (runs part of the time); not an error</span></div>`)}
-${unread.map((a) => html`<div class="note"><b>${PROVIDER[a.tool]} ${shortName(a.label)}</b>${a.plan === undefined ? "" : html` <span class="muted">${a.plan}</span>`} <span class="muted">${splitInstants(a.error ?? "").map((s) => typeof s === "number" ? localTime(s, now) : html`${s}`)}</span></div>`)}
+${unread.map((a) => html`<div class="note"><b>${PROVIDER[a.tool]} ${shortName(a.label)}</b>${a.plan === undefined ? "" : html` <span class="muted">${a.plan}</span>`} <span class="muted">${splitInstants(errorWords(a.error ?? "")).map((s) => typeof s === "number" ? localTime(s, now) : html`${s}`)}</span></div>`)}
 ${filters}
 </details>`;
 }

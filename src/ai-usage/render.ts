@@ -10,7 +10,7 @@ import { readConfig } from "../lib/config.ts";
 import { onPath, SWITCH_COMMAND } from "./act.ts";
 import { readNotes } from "./notes.ts";
 import { renderPanel } from "./panel.ts";
-import { AWAY_WORD, awayLine, awayShort, awayWhy, heldLine, inRough, LEGEND, pickState, readingOf, type Reading, shortName, togetherLine, usedBar, usedLine, waitWords, whenLine } from "./words.ts";
+import { AWAY_WORD, awayLine, awayShort, awayWhy, errorWords, heldLine, inRough, LEGEND, pickState, readingOf, type Reading, shortName, togetherLine, usedBar, usedLine, waitWords, whenLine } from "./words.ts";
 
 export function toneOf(leftPct: number | undefined): Tone {
   if (leftPct === undefined) return "muted";
@@ -98,10 +98,10 @@ export function renderText(m: UsageModel, now: number): string {
       lines.push(`  ${a.label}${a.plan === undefined ? "" : ` [${a.plan}]`} — ${isGone(a) ? awayWhy(a) : hostsText(a.hosts)}`);
       if (r.away !== undefined) {
         lines.push(`      ${r.away}`);
-        if (a.error !== undefined) lines.push(`      ! ${localInstants(a.error, now)}`);
+        if (a.error !== undefined) lines.push(`      ! ${localInstants(errorWords(a.error), now)}`);
         continue;
       }
-      if (a.error !== undefined) lines.push(`      ! ${localInstants(a.error, now)}`);
+      if (a.error !== undefined) lines.push(`      ! ${localInstants(errorWords(a.error), now)}`);
       else if (r.pace !== undefined && said !== "") lines.push(`      ${said}`);
       const held = heldLine(a, now);
       if (held !== undefined) lines.push(`      ${held}`);
