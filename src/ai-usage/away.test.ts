@@ -125,6 +125,7 @@ test("many signed-out accounts do not push the tooltip past its bound", () => {
 });
 
 const LIMITED = "HTTP 429: rate_limit_error (Rate limited. Please try again later.)";
+const EMPTY = "the usage answer holds no limits; its fields: five_hour (null)";
 const EXPIRED = "access token expired 2026-12-18T01:00Z; no new reading until Claude Code next refreshes it";
 const reading = (minutesAgo: number, resetsAt = NOW + 3 * DAY): Sample[] => [
   { at: NOW - minutesAgo * 60_000, id: "claude:dana", window: "week", usedPct: 60, resetsAt },
@@ -164,6 +165,8 @@ test("a signed-in account nobody could read for over half an hour raises one not
     assert.match(stale(limited(reading(31), error)).join(), /^Claude dana: usage unknown, it may be nearly empty \| 60% used, last read .* \(~31m ago\)/, error);
   }
   assert.deepEqual(stale(limited(reading(29), NOT_ASKED)), [], "between two lookups a recent reading stands");
+  assert.deepEqual(stale(limited(reading(29), EMPTY)), [], "and so it does when the answer held no limits");
+  assert.equal(stale(limited(reading(31), EMPTY)).length, 1);
   assert.deepEqual(stale(limited(reading(300), EXPIRED)), [], "no session is using an expired sign-in");
   assert.deepEqual(stale(view()), [], "nor one signed out of");
 

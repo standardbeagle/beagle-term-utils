@@ -4,7 +4,7 @@ import { useFormats } from "../lib/formats.ts";
 import { parseMachines, readProbeOutput } from "./collect.ts";
 import { bindingWindow, buildModel, dropDuplicateHosts, hereHost, type HostProbe, mergeAccounts } from "./model.ts";
 import { renderPanel } from "./panel.ts";
-import { agyWindows, claudeWindows, codexWindows, type Account, type ProbeResult } from "./probe.ts";
+import { agyWindows, claudeWindows, codexWindows, NOT_ASKED, type Account, type ProbeResult } from "./probe.ts";
 import { bestOf, brief, hostsText, renderText, toneOf } from "./render.ts";
 
 useFormats({ locale: "en-GB", timeZone: "UTC" });
@@ -111,6 +111,15 @@ test("an account signed in on several hosts is one row, with the best read and a
     ["claude:u1", "team@example.com", ["runner1 win", "runner3"], undefined, 0],
     ["codex:a649", "dev@example.com", ["hub opencode", "runner3 cliproxy"], undefined, 62],
   ]);
+});
+
+test("the answer one host got is shown before the silence of a host that was told not to ask", () => {
+  const row = (error: string, label: string) => host("h", [acct({ id: "claude:a", label, error })]);
+  for (const order of [[row(NOT_ASKED, "a@example.com"), row("HTTP 500", "a")], [row("HTTP 500", "a"), row(NOT_ASKED, "a@example.com")]]) {
+    const [a] = mergeAccounts(order);
+    assert.equal(a?.error, "HTTP 500");
+    assert.equal(a.label, "a@example.com");
+  }
 });
 
 test("accounts sort by tool, then readable before failed, then most headroom", () => {
