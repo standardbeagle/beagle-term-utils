@@ -19,7 +19,7 @@ const USAGE = `ai-usage — what is left on every AI account the fleet is signed
   ai-usage                print it; inside BeagleTerm also show it as a panel above this terminal
   ai-usage --watch [s]    keep it up to date (default every 300 s; r refreshes now, q or Ctrl-C stops)
                           a Claude account is asked for at most every 15 min, by all of them together
-  ai-usage --json         the model as JSON
+  ai-usage --json         the model as JSON; --max-age <s>: the last reading if at most s seconds old, else read now
   ai-usage --no-panel     text only
   ai-usage --pin          one line pinned above this terminal instead of the panel:
                           "claude alice 47% wk · team 0% wk (resets 7h) │ codex 62% │ agy 95% · 11:20"
