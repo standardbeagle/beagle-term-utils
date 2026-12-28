@@ -205,13 +205,18 @@ function useOf(a: AccountView, f: ClaudeForecast): AccountUse | undefined {
   if (!f.accounts.some((x) => x.id === a.id)) return undefined;
   const unusedPct = f.unusedPct[a.id];
   const unused = unusedPct === undefined ? {} : { unusedPct };
-  if (a.id !== f.inUse) return { now: false, ...unused };
+  const own = f.together?.find((x) => x.id === a.id);
+  if (a.id !== f.inUse) {
+    if (own === undefined) return { now: false, ...unused };
+    return { now: true, pctPerHour: own.pctPerHour, ...(own.emptyAt === undefined ? {} : { emptyAt: own.emptyAt }), ...unused };
+  }
+  const { pctPerHour, emptyAt } = own ?? { pctPerHour: f.nearPctPerHour, emptyAt: f.emptyAt };
   const next = f.accounts.find((x) => x.id === f.next);
   const from = f.accounts.find((x) => x.id === f.nextFrom?.id);
   return {
     now: true,
-    pctPerHour: f.nearPctPerHour,
-    ...(f.emptyAt === undefined ? {} : { emptyAt: f.emptyAt }),
+    pctPerHour,
+    ...(emptyAt === undefined ? {} : { emptyAt }),
     ...(next === undefined ? {} : { next: { id: next.id, ...(next.label === undefined ? {} : { label: next.label }), ...(next.lastRead === undefined ? {} : { lastRead: next.lastRead }) } }),
     ...(from === undefined || f.nextFrom === undefined ? {} : { nextFrom: { id: from.id, ...(from.label === undefined ? {} : { label: from.label }), at: f.nextFrom.at, ...(f.nextFrom.frees === true ? { frees: true } : {}) } }),
     ...unused,

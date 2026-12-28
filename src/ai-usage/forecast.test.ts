@@ -231,3 +231,23 @@ test("replayed, both switches are seen within three readings", () => {
     assert.ok(seen.includes(to), `${from} to ${to}: ${seen.join(", ")}`);
   }
 });
+
+test("work on two accounts at once: both are in use, each at its own rate", () => {
+  // alice rises on the hour, bob on the half hour; carol waits.
+  const s = [
+    ...readings("alice", 10, 100, (ago) => 30 - Math.ceil(ago)),
+    ...readings("bob", 10, 20, (ago) => 96 - 2 * Math.ceil(ago - 0.5)),
+    ...readings("carol", 10, 60, () => 30),
+  ];
+  const f = must(forecastClaude(s, [now("alice", 30, 100), now("bob", 96, 20), now("carol", 30, 60)], NOW));
+  const own = new Map(must(f.together).map((x) => [x.id, x]));
+  assert.deepEqual([...own.keys()].sort(), ["claude:alice", "claude:bob"]);
+  const [alice, bob] = [must(own.get("claude:alice")), must(own.get("claude:bob"))];
+  assert.ok(alice.pctPerHour > 0.7 && alice.pctPerHour < 1.4, String(alice.pctPerHour));
+  assert.ok(bob.pctPerHour > 1.6 && bob.pctPerHour < 2.4, String(bob.pctPerHour));
+  assert.equal(must(bob.emptyAt).at < NOW + 3 * H, true, "4 % left at 2 %/h");
+});
+
+test("a switch is not use at once: the account the work left is not in use", () => {
+  assert.equal(must(forecastClaude(switched(), switchedNow, NOW)).together, undefined);
+});

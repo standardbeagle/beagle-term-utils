@@ -72,11 +72,21 @@ export interface PoolAccount {
   readonly lastRead?: LastRead;
 }
 
+/** One of several accounts in use at once: at its own rate, not the rate of all the work. */
+export interface OwnUse {
+  readonly id: string;
+  readonly pctPerHour: number;
+  /** When it runs empty at that rate, if that is before it refills. */
+  readonly emptyAt?: Estimate;
+}
+
 export interface ClaudeForecast {
   /** Every account counted, the one in use first, then in the order they would be used. */
   readonly accounts: readonly PoolAccount[];
-  /** The account in use now; absent when none rose in the last day. */
+  /** The account in use now, of several the one that rose last; absent when none rose in the last day. */
   readonly inUse?: string;
+  /** Every account in use now, when work runs on more than one at once: each with its own rate. Absent otherwise. */
+  readonly together?: readonly OwnUse[];
   /** When the work moved to it from another account; absent when no other one was used before it in the readings. */
   readonly switchedAt?: number;
   /** The account to go to when that one is empty; absent when every other one is full, blocked or nearly empty. */
@@ -151,6 +161,25 @@ function lastRisen(rises: readonly Rise[], now: number, used: (id: string) => nu
       || (r.at === best.at && (r.pct > best.pct || (r.pct === best.pct && used(r.id) < used(best.id))))) best = r;
   }
   return best?.id;
+}
+
+/** The accounts in use at once with `inUse`, itself included. Work that moved leaves the old account standing from then
+ * on; one that rose again after `inUse` had begun to rise is worked on beside it. */
+function risingTogether(rises: readonly Rise[], inUse: string | undefined, now: number): string[] {
+  const recent = rises.filter((r) => now - r.at <= NEAR_MS);
+  const began = Math.min(...recent.filter((r) => r.id === inUse).map((r) => r.at));
+  return [...new Set(recent.filter((r) => r.id === inUse || r.at > began).map((r) => r.id))];
+}
+
+/** An account's use at its own rate over the last hours, and when that empties it. */
+function ownUse(a: PoolAccount, rises: readonly Rise[], now: number, span: number): OwnUse {
+  const pctPerHour = rateOver(rises.filter((r) => r.id === a.id), now, span);
+  const emptyIn = (scale: number): number | undefined => {
+    const at = now + ((100 - a.usedPct) / (pctPerHour * scale)) * H;
+    return at < a.resetsAt ? at : undefined;
+  };
+  const [from, at, to] = [emptyIn(SPREAD), emptyIn(1), emptyIn(1 / SPREAD)];
+  return { id: a.id, pctPerHour, ...(at === undefined ? {} : { emptyAt: { at, from: from ?? at, ...(to === undefined ? {} : { to }) } }) };
 }
 
 /** When the work last moved to `inUse` from another account, by the one that `lastRisen` names at each reading. */
@@ -351,6 +380,10 @@ export function forecastClaude(samples: readonly Sample[], current: readonly Cur
   const usedBy = new Map(canBeInUse.map((a) => [a.id, a.usedPct]));
   const inUse = lastRisen(rises.filter((r) => usedBy.has(r.id)), now, (id) => usedBy.get(id) ?? 0);
 
+  const beside = new Set(risingTogether(rises.filter((r) => usedBy.has(r.id)), inUse, now));
+  const together = beside.size < 2 ? undefined
+    : accounts.filter((a) => beside.has(a.id)).map((a) => ownUse(a, rises, now, Math.min(NEAR_MS, span)));
+
   const switchedAt = switchTime(rises, inUse, (id) => usedBy.get(id) ?? 0);
 
   accounts.sort((a, b) =>
@@ -385,6 +418,7 @@ export function forecastClaude(samples: readonly Sample[], current: readonly Cur
   return {
     accounts,
     ...(inUse === undefined ? {} : { inUse }),
+    ...(together === undefined ? {} : { together }),
     ...(switchedAt === undefined ? {} : { switchedAt }),
     ...(next === undefined ? {} : { next }),
     ...(nextFrom === undefined ? {} : { nextFrom }),
