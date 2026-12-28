@@ -1,4 +1,5 @@
-// The machines list: `<label> <ssh target> [kind]` per row, # comments. Where it is: $FLEET_VIEWS_MACHINES, else the
+// The machines list: `<label> <ssh target> [kind]` per row, # comments. A `nowsl` row is a Windows machine whose WSL, the
+// target it names, is switched off for good: nothing answers there, so it is not a machine to ask. Where it is: $FLEET_VIEWS_MACHINES, else the
 // config's "machines" (config.ts), else machines.txt beside the config file.
 
 import { readFileSync } from "node:fs";
@@ -17,8 +18,9 @@ export interface MachineRow {
 export function parseMachines(text: string): MachineRow[] {
   const out: MachineRow[] = [];
   for (const line of text.split("\n")) {
-    const [label, target] = line.trim().split(/\s+/);
+    const [label, target, kind] = line.trim().split(/\s+/);
     if (label === undefined || label === "" || label.startsWith("#") || target === undefined || target.startsWith("#")) continue;
+    if (kind === "nowsl") continue;
     out.push({ label, target });
   }
   return out;
