@@ -5,6 +5,8 @@
 //   ai-usage pace --here       choose only among the Claude accounts signed in on this host (its Linux side)
 //   ai-usage pace --launch     one line for a launcher: CLAUDE_CONFIG_DIR=<dir>, or CLAUDE_CONFIG_DIR= for the default
 //                              ~/.claude; implies --here
+//   ai-usage pace --agent      with --launch: the account a new agent starts on (agent-pick.ts). It keeps to claudeCaps and
+//                              has no fallback: with no account left, exit 1 and the reason on stderr
 //   ai-usage pace --max-age s  use the last reading when it is at most s seconds old (default 600), else read now
 //
 // Exit: 0 an account has room under its pace; 1 over pace (none has room; --launch still prints the fallback, if any);
@@ -15,8 +17,9 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { latestFile, readLatest, writeLatest } from "../lib/latest.ts";
 import { learnFormats } from "../lib/viewer.ts";
+import { agentPick } from "./agent-pick.ts";
 import { collect } from "./collect.ts";
-import { parseLatest, type UsageModel } from "./model.ts";
+import { type AccountView, parseLatest, type UsageModel } from "./model.ts";
 import { paceReport, type PaceReport, paceText } from "./pace.ts";
 
 export const PACE_USAGE = `ai-usage pace — is the fleet over its AI budget, and which Claude account should a new session use
@@ -25,6 +28,8 @@ export const PACE_USAGE = `ai-usage pace — is the fleet over its AI budget, an
   ai-usage pace --json       the same as JSON, for scripts and agents
   ai-usage pace --here       choose among the Claude accounts signed in on this host only
   ai-usage pace --launch     one line for a launcher: CLAUDE_CONFIG_DIR=<dir> (empty: the default ~/.claude)
+  ai-usage pace --agent      the choice for an agent: capped accounts are empty at their cap (config claudeCaps), and with
+                             none left there is no fallback: exit 1, the reason on stderr
   ai-usage pace --max-age s  use the last reading if at most s seconds old (default 600), else read now
 
 The budget: a Claude Max account's week is paced to last 5/7 of the week (0.83% an hour), Codex's the whole week.
@@ -46,15 +51,42 @@ export function launchDirs(m: UsageModel, here: string, accountsDir: string): Ma
   return out;
 }
 
+/** The same for an agent: its account's own folder first, since `claude-switch` can sign the default one in to another
+ * account under a running session; and no sign-in that has ended. */
+export function agentDirs(m: UsageModel, now: number, accountsDir: string): Map<string, string> {
+  const live = m.accounts.map((a) => ({ ...a, hosts: a.hosts.filter((place) => (a.loginEnds?.[place] ?? Infinity) > now) }));
+  const own = live.map((a) => ({ ...a, hosts: a.hosts.filter((place) => place.includes(" acct:")) }));
+  const dirs = (accounts: AccountView[]): Map<string, string> => launchDirs({ ...m, accounts }, m.here ?? "", accountsDir);
+  return new Map([...dirs(live), ...dirs(own)]);
+}
+
 export interface PaceAnswer {
   readonly report: PaceReport;
   readonly here?: string;
   /** --launch: the config dir to start claude with ("" default), when there is any account to start. */
   readonly launch?: string;
+  /** For an agent with nowhere to start: why, account by account. */
+  readonly why?: string;
   readonly code: number;
 }
 
-export function answer(m: UsageModel, now: number, opts: { here: boolean; accountsDir: string }): PaceAnswer {
+function agentAnswer(m: UsageModel, now: number, opts: { here: boolean; accountsDir: string }): PaceAnswer {
+  const dirs = opts.here ? agentDirs(m, now, opts.accountsDir) : undefined;
+  const isHere = (place: string): boolean => place === m.here || place.startsWith(`${m.here ?? ""} acct:`);
+  const elsewhere = (a: AccountView): string | undefined =>
+    dirs === undefined || dirs.has(a.id) ? undefined : a.hosts.some(isHere) ? "its sign-in here has ended" : "not signed in here";
+  const { pick, why } = agentPick(m, now, elsewhere);
+  const { pick: _pick, fallback: _fallback, byOrder: _order, roomier: _roomier, ...report } = paceReport(m, now);
+  const launch = pick === undefined ? undefined : dirs?.get(pick);
+  return {
+    report: { ...report, ...(pick === undefined ? {} : { pick }) },
+    ...(m.here === undefined ? {} : { here: m.here }), ...(launch === undefined ? {} : { launch }), ...(why === undefined ? {} : { why }),
+    code: pick === undefined ? 1 : 0,
+  };
+}
+
+export function answer(m: UsageModel, now: number, opts: { here: boolean; accountsDir: string; agent?: boolean }): PaceAnswer {
+  if (opts.agent === true) return agentAnswer(m, now, opts);
   const dirs = opts.here ? launchDirs(m, m.here ?? "", opts.accountsDir) : undefined;
   const report = paceReport(m, now, dirs === undefined ? undefined : new Set(dirs.keys()));
   const chosen = report.pick ?? report.fallback;
@@ -81,6 +113,7 @@ export async function paceMain(argv: readonly string[]): Promise<number> {
         json: { type: "boolean", default: false },
         here: { type: "boolean", default: false },
         launch: { type: "boolean", default: false },
+        agent: { type: "boolean", default: false },
         "max-age": { type: "string" },
         help: { type: "boolean", short: "h", default: false },
       },
@@ -101,9 +134,11 @@ export async function paceMain(argv: readonly string[]): Promise<number> {
   }
   const accountsDir = process.env["CLAUDE_ACCOUNTS_DIR"] ?? join(homedir(), ".claude-accounts");
   const m = await model(maxAge);
-  const a = answer(m, Date.now(), { here: v.here || v.launch, accountsDir });
+  const a = answer(m, Date.now(), { here: v.here || v.launch, agent: v.agent, accountsDir });
   if (v.json) {
-    process.stdout.write(`${JSON.stringify({ ...a.report, ...(a.here === undefined ? {} : { here: a.here }), ...(a.launch === undefined ? {} : { launch: a.launch }) })}\n`);
+    process.stdout.write(`${JSON.stringify({ ...a.report, ...(a.here === undefined ? {} : { here: a.here }), ...(a.launch === undefined ? {} : { launch: a.launch }), ...(a.why === undefined ? {} : { why: a.why }) })}\n`);
+  } else if (v.agent && a.why !== undefined) {
+    process.stderr.write(`no Claude account for an agent: ${a.why}\n`);
   } else if (v.launch) {
     if (a.launch !== undefined) process.stdout.write(`CLAUDE_CONFIG_DIR=${a.launch}\n`);
   } else {

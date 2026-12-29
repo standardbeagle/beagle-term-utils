@@ -103,6 +103,25 @@ With `claudeOrder` set, it takes the first of those in your order instead of the
 empty account (90 % used or more) when another open one has at least 20 points more left. When that leaves
 only accounts over their pace, it takes the roomier one and says so.
 
+## Agents
+
+`ai-usage pace --agent --launch` picks the account a new agent starts on (`src/ai-usage/agent-pick.ts`). Agents work on one
+account at a time: the one that resets soonest with more than 10 points left, then the next. The pace line and
+`claudeOrder` do not hold them, because the aim is to use every account up before it resets. When every account is down
+to its last 10 points, those are used too.
+
+`claudeCaps` (config) says how much of an account's week agents may use. For them, and for the forecast, the account is
+empty at its cap. The views show both: `87% used, agents stop at 85%`. There is no fallback: with no account left it
+exits 1 and says why on stderr, account by account, and the caller waits or sends the work elsewhere.
+
+An idle account's access token runs out within hours, and only a session refreshes it. While the sign-in itself stands,
+an agent may start there on the last reading (after a reset, on an unused week). A capped account needs a reading of
+now, because the person may have used it from somewhere else. A sign-in that has ended is never started on; `ai-usage
+--json` has the end of each sign-in in `loginEnds`.
+
+An agent gets its account's own folder (`~/.claude-accounts/<name>`) before the default `~/.claude`, whose sign-in can be
+changed under a running session.
+
 ## Accounts without a live reading
 
 An account whose access token has expired, or whose read failed, shows what was last read of it with the reason:

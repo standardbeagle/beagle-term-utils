@@ -35,6 +35,8 @@ export interface Account {
   readonly plan?: string;
   /** Where on the host the sign-in lives ("wsl", "win", "cliproxy", "opencode"). */
   readonly where: string;
+  /** Claude: when this sign-in ends for good and somebody has to sign in again. */
+  readonly loginEndsAt?: number;
   readonly windows: readonly UsageWindow[];
   readonly error?: string;
   /** How long the refusal in `error` asked to be left alone (Retry-After). A length, not a moment: hosts' clocks differ. */
@@ -268,6 +270,7 @@ export async function claude(c: ClaudeConfig): Promise<Account | undefined> {
     label: s(acct, "emailAddress") ?? id.slice(0, 8),
     ...opt("plan", [s(creds, "subscriptionType"), tier].filter((x) => x !== undefined).join(" ") || undefined),
     where,
+    ...opt("loginEndsAt", n(creds, "refreshTokenExpiresAt")),
   };
   const stale = expired("Claude Code", n(creds, "expiresAt"));
   if (stale !== undefined) return { ...base, windows: [], error: stale };

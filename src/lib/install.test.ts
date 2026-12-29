@@ -23,6 +23,9 @@ test("install.sh --force sets its own settings, keeps the others, and leaves a f
     assert.equal(install("--claude-accounts", "alice@ bob@", "--force"), 0);
     assert.equal(install("--force"), 0);
     assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { machines: "/m/new.txt", claudeOrder: ["bob", "alice"], claudeAccounts: ["alice@", "bob@"] }, "kept when not given");
+    assert.equal(install("--claude-caps", "alice@=85", "--force"), 0);
+    assert.deepEqual((JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>)["claudeCaps"], { "alice@": 85 });
+    assert.equal(install("--claude-caps", "alice@=850", "--force"), 2, "not a percentage");
     writeFileSync(file, "{ not json");
     assert.equal(install("--force"), 1);
     assert.equal(readFileSync(file, "utf8"), "{ not json");

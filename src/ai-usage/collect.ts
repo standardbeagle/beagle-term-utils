@@ -76,9 +76,9 @@ export async function collect(): Promise<UsageModel> {
  * time ahead, and record that estimate too (estimates.ts). */
 function withRecord(m: UsageModel): UsageModel {
   const samples = recordSamples(samplesOf(m), m.at);
-  const { claudeOrder: order, claudeAccounts: declared } = readConfig();
+  const { claudeOrder: order, claudeAccounts: declared, claudeCaps: caps } = readConfig();
   const known = recordNames(m, declared);
-  const out = withBurn(m, samples, m.at, { order, declared, known });
+  const out = withBurn(m, samples, m.at, { order, declared, caps, known });
   recordEstimates(out.claude, samples, m.at);
   return out;
 }
@@ -109,6 +109,6 @@ export async function recheck(host: string): Promise<UsageModel | Error> {
   // Read after the wait: a round may have ended meanwhile. This machine's row stands for it (dropDuplicateHosts), so it gets the answer too.
   last = { here: own ? probe : last.here, there: last.there.map((p) => (p.host === host ? { ...probe, host } : p)) };
   const m = buildModel(dropDuplicateHosts(last.here, last.there), Date.now(), hereHost(last.here, last.there));
-  const { claudeOrder: order, claudeAccounts: declared } = readConfig();
-  return withBurn(m, readSamples(), m.at, { order, declared, known: readNames() });
+  const { claudeOrder: order, claudeAccounts: declared, claudeCaps: caps } = readConfig();
+  return withBurn(m, readSamples(), m.at, { order, declared, caps, known: readNames() });
 }

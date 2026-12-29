@@ -12,6 +12,8 @@
 #                                    "asleep" for them, not an error)
 #   --claude-accounts "<name> ..."   the Claude accounts ai-usage always lists, by name or the start of one ("alice@");
 #                                    sets only that in the config, also without --machines. Not given: they stay
+#   --claude-caps "<name>=<pct> ..." how much of an account's week agents may use, by name or the start of one ("alice@=85");
+#                                    sets only that in the config, as --claude-accounts does
 #   ./install.sh --remove            remove the commands
 #   ./install.sh --prompt            opt in: show the current project's fleet queue in your bash and pwsh prompts
 #                                    ("q:2▶ 1⏳"; shell/). Adds one fenced line to ~/.bashrc and to the pwsh profile
@@ -84,6 +86,7 @@ set_config() {
       const [key, value] = [set[i], set[i + 1]];
       const words = value.split(/\s+/).filter(Boolean);
       if (key === "machines") next[key] = value;
+      else if (key === "claudeCaps" && words.length) next[key] = Object.fromEntries(words.map((w) => [w.slice(0, w.lastIndexOf("=")), Number(w.slice(w.lastIndexOf("=") + 1))]));
       else if (words.length) next[key] = words;
       else delete next[key];
     }
@@ -92,7 +95,7 @@ set_config() {
     fs.renameSync(tmp, cfg);' "$CONFIG_DIR/config.json" "$@"
 }
 
-machines="" force=0 part_time=""; unset claude_accounts
+machines="" force=0 part_time=""; unset claude_accounts claude_caps
 while [ $# -gt 0 ]; do
   case "$1" in
     --remove) for c in "${CMDS[@]}"; do rm -f "$BIN/$c" "$OFFERS/$c.json"; done; echo "✓ removed ${CMDS[*]} from $BIN"; exit 0 ;;
@@ -101,8 +104,10 @@ while [ $# -gt 0 ]; do
     --machines) [ $# -ge 2 ] || { echo "--machines needs a path" >&2; exit 2; }; machines=$2; shift ;;
     --part-time) [ $# -ge 2 ] || { echo "--part-time needs a list of hosts" >&2; exit 2; }; part_time=$2; shift ;;
     --claude-accounts) [ $# -ge 2 ] || { echo "--claude-accounts needs a list of names" >&2; exit 2; }; claude_accounts=$2; shift ;;
+    --claude-caps) [ $# -ge 2 ] || { echo "--claude-caps needs a list of <name>=<percent>" >&2; exit 2; }; claude_caps=$2; shift
+      for c in $claude_caps; do [[ $c =~ ^[^=]+=([1-9][0-9]?|100)$ ]] || { echo "--claude-caps: '$c' is not <name>=<1-100>" >&2; exit 2; }; done ;;
     --force) force=1 ;;
-    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
   shift
@@ -126,6 +131,12 @@ if [ -n "${claude_accounts+given}" ]; then
   mkdir -p "$CONFIG_DIR" || exit 1
   set_config claudeAccounts "$claude_accounts" || exit 1
   echo "✓ $CONFIG_DIR/config.json: always lists ${claude_accounts:-no account by name}"
+fi
+
+if [ -n "${claude_caps+given}" ]; then
+  mkdir -p "$CONFIG_DIR" || exit 1
+  set_config claudeCaps "$claude_caps" || exit 1
+  echo "✓ $CONFIG_DIR/config.json: caps for agents: ${claude_caps:-none}"
 fi
 
 mkdir -p "$BIN"
