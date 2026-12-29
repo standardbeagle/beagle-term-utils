@@ -43,6 +43,8 @@ export interface Facts {
   readonly usedPct?: number;
   /** That window's name ("week", "5h", "Claude models"). */
   readonly window?: string;
+  /** Percent at which agents stop using it (config claudeCaps). */
+  readonly capPct?: number;
   /** Percent the budget expects used by now (paced only). */
   readonly expectedPct?: number;
   /** "over pace", "empty", …; for an account that is not paced, "empty" or undefined. */
@@ -88,6 +90,7 @@ export function paceFacts(p: AccountPace): Facts {
   return {
     usedPct: w.usedPct,
     window: w.window,
+    ...(p.capPct === undefined ? {} : { capPct: p.capPct }),
     // One Claude account's own line says nothing while the work moves from one to the next: they have a line together.
     ...(p.use === undefined ? { expectedPct: w.linePct } : { use: p.use }),
     state: p.use === undefined || p.state === "empty" ? STATE_WORD[p.state] : USE_WORD[p.use],
@@ -310,10 +313,15 @@ export function roomText(usedPct: number): string {
   return left > 0 && left < 15 ? ` (${String(left)}% left)` : "";
 }
 
+/** "agents stop at 85%". */
+export function capText(capPct: number): string {
+  return `agents stop at ${round(capPct)}%`;
+}
+
 /** "86% used, 44% expected by now" — or "86% used" with no budget; `picked` adds the room left ("96% used (4% left)"). */
 export function usedLine(r: Facts, picked = false): string {
   if (r.usedPct === undefined) return "";
-  const used = `${usedText(r.usedPct)}${picked ? roomText(r.usedPct) : ""}`;
+  const used = `${usedText(r.usedPct)}${picked ? roomText(r.usedPct) : ""}${r.capPct === undefined ? "" : `, ${capText(r.capPct)}`}`;
   return r.expectedPct === undefined || r.state === STATE_WORD.empty ? used : `${used}, ${expectedText(r.expectedPct)}`;
 }
 

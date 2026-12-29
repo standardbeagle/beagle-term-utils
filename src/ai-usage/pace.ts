@@ -85,6 +85,8 @@ export interface AccountPace {
   readonly nextLastRead?: LastRead;
   /** The paced window furthest ahead of its line (absent: state unknown). */
   readonly pace?: WindowPace;
+  /** Agents take it for empty at this percentage of its week (config claudeCaps); the person's own sessions do not. */
+  readonly capPct?: number;
   /** Every window with a reading, the short ones included: the pace is the week's, but any one of them stops the account. */
   readonly windows: readonly { readonly name: string; readonly usedPct: number; readonly resetsAt?: number }[];
   /** linePct - usedPct when positive: how much may be used now and still be on the budget. 0 with none. */
@@ -187,6 +189,7 @@ export function accountPace(a: AccountView, now: number): AccountPace | undefine
   const next = a.use?.next ?? from;
   const base = {
     id: a.id, tool: a.tool, label: a.label, hosts: a.hosts, windows,
+    ...(a.capPct === undefined ? {} : { capPct: a.capPct }),
     ...(a.use === undefined ? {} : { use: a.use.now ? "now" as const : "idle" as const }),
     ...(next === undefined ? {} : { next: next.label ?? "another account" }),
     ...(a.use?.next?.lastRead === undefined ? {} : { nextLastRead: a.use.next.lastRead }),

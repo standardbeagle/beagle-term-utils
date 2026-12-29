@@ -89,6 +89,9 @@ Nothing about your machines is in the code. Two files hold it, both optional:
   `"claudeAccounts": ["alice@", "bob@"]` names the Claude accounts every view always lists, whether they are signed in,
   signed out, expired or on a host that cannot be reached (`./install.sh --claude-accounts "alice@ bob@"`). The start of
   a name is enough; end it with `@` so that it cannot match a longer one.
+  `"claudeCaps": { "alice@": 85 }` is how much of an account's week agents may use (`./install.sh --claude-caps
+  "alice@=85"`). For `ai-usage pace --agent` and the forecast the account is empty there; every view still shows what is
+  really used, and your own sessions are not capped.
 
 - `~/.config/beagle-term-utils/account-notes.json`, what only you know about an account, kept on this machine and never
   sent anywhere. Today, the one-time holiday reset each Claude account has or has not used yet (the panel lists the

@@ -9,6 +9,8 @@
 //                                          without it, or for an account not named, the soonest refill goes first
 //     "claudeAccounts": ["alice@", "bob@"]      the Claude accounts always listed, by name or the start of one, whether
 //                                          or not any host is signed in to them or can read them now
+//     "claudeCaps": {"bob@": 85}                how much of an account's week agents may use, by name or the start of one:
+//                                          for them it is empty there; your own sessions are not capped
 //   }
 //
 // A missing file is no settings, never an error: every view works on this host alone.
@@ -27,6 +29,8 @@ export interface Config {
   readonly claudeOrder: readonly string[];
   /** The Claude accounts every view lists whatever became of their sign-ins: names, or the start of one. */
   readonly claudeAccounts: readonly string[];
+  /** Percent of its week agents may use of a Claude account, by its name or the start of one. */
+  readonly claudeCaps: Readonly<Record<string, number>>;
 }
 
 export function configFile(env: NodeJS.ProcessEnv = process.env): string {
@@ -49,7 +53,9 @@ export function parseConfig(text: string | undefined, file: string): Config {
   const dir = dirname(file);
   const names = (key: string): string[] =>
     isRecord(v) && Array.isArray(v[key]) ? v[key].filter((x): x is string => typeof x === "string" && x !== "") : [];
-  return { machines: machines === undefined || machines === "" ? join(dir, "machines.txt") : expandHome(machines, dir), partTime: names("partTime"), claudeOrder: names("claudeOrder"), claudeAccounts: names("claudeAccounts") };
+  const caps = isRecord(v) && isRecord(v["claudeCaps"]) ? v["claudeCaps"] : {};
+  const claudeCaps = Object.fromEntries(Object.entries(caps).filter((e): e is [string, number] => e[0] !== "" && typeof e[1] === "number" && e[1] > 0 && e[1] <= 100));
+  return { machines: machines === undefined || machines === "" ? join(dir, "machines.txt") : expandHome(machines, dir), partTime: names("partTime"), claudeOrder: names("claudeOrder"), claudeAccounts: names("claudeAccounts"), claudeCaps };
 }
 
 export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {

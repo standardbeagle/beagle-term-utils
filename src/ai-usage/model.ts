@@ -2,7 +2,7 @@
 
 import { asReported, type Away, byName, heldReading, isDeclared, withLastRead } from "./away.ts";
 import { type Burn, burnOf, type Sample } from "./burn.ts";
-import { BLOCKING_WINDOW, type ClaudeForecast, type Estimate, forecastClaude, type ForecastOptions, type LastRead, orderRank } from "./forecast.ts";
+import { BLOCKING_WINDOW, capPct, type ClaudeForecast, type Estimate, forecastClaude, type ForecastOptions, type LastRead, orderRank } from "./forecast.ts";
 import { type Account, isExpired, NOT_ASKED, type ProbeResult, type Tool, type UsageWindow } from "./probe.ts";
 
 export interface HostProbe {
@@ -25,6 +25,11 @@ export interface AccountView extends Account {
   readonly use?: AccountUse;
   /** A Claude account's place in the user's order (config claudeOrder), when it names it. */
   readonly rank?: number;
+  /** A Claude account's cap (config claudeCaps): agents take it for empty at this percentage. */
+  readonly capPct?: number;
+  /** When each of its sign-ins ends for good, by place, where the sign-in says so. An access token ends long before that
+   * and is refreshed by the next session. */
+  readonly loginEnds?: Readonly<Record<string, number>>;
   /** Named in config claudeAccounts: every surface lists it, whatever became of its sign-ins. */
   readonly declared?: true;
   /** No live reading this time: `windows` hold what was last read (away.ts). */
@@ -72,6 +77,9 @@ export const TOOL_NAME: Readonly<Record<Tool, string>> = {
   opencode: "opencode providers",
 };
 
+/** Percent of its week at which agents take a Claude account for empty. */
+export const capOf = (a: { readonly capPct?: number }): number => a.capPct ?? 100;
+
 export function leftOf(w: UsageWindow): number | undefined {
   return w.usedPct === undefined ? undefined : Math.max(0, Math.min(100, 100 - w.usedPct));
 }
@@ -107,28 +115,30 @@ function placeOf(host: string, where: string): string {
 /** One row per account id. The best read of it wins (no error, most windows), but a readable name from any host is
  * kept: opencode's ChatGPT sign-in has no email, CLIProxyAPI's copy of the same account does. */
 export function mergeAccounts(probes: readonly HostProbe[]): AccountView[] {
-  const byId = new Map<string, { best: Account; label: string; hosts: Set<string> }>();
+  const byId = new Map<string, { best: Account; label: string; hosts: Set<string>; ends: Record<string, number> }>();
   for (const p of probes) {
     for (const a of p.result?.accounts ?? []) {
       const seen = byId.get(a.id);
       const place = placeOf(p.host, a.where);
       if (seen === undefined) {
-        byId.set(a.id, { best: a, label: a.label, hosts: new Set([place]) });
+        byId.set(a.id, { best: a, label: a.label, hosts: new Set([place]), ends: a.loginEndsAt === undefined ? {} : { [place]: a.loginEndsAt } });
         continue;
       }
       seen.hosts.add(place);
+      if (a.loginEndsAt !== undefined) seen.ends[place] = a.loginEndsAt;
       if (quality(a) > quality(seen.best)) seen.best = a;
       if (!seen.label.includes("@") && a.label.includes("@")) seen.label = a.label;
     }
   }
   const out: AccountView[] = [];
-  for (const { best, label, hosts } of byId.values()) {
+  for (const { best: { loginEndsAt: _ends, ...best }, label, hosts, ends } of byId.values()) {
     const binding = bindingWindow(best.windows);
     const leftPct = binding === undefined ? undefined : leftOf(binding);
     out.push({
       ...best,
       label,
       hosts: [...hosts].sort(),
+      ...(Object.keys(ends).length === 0 ? {} : { loginEnds: ends }),
       ...(binding === undefined ? {} : { binding }),
       ...(leftPct === undefined ? {} : { leftPct }),
     });
@@ -251,9 +261,10 @@ export function withBurn(m: UsageModel, samples: readonly Sample[], now: number,
     ...model,
     ...(claude === undefined ? {} : { claude }),
     accounts: all.map((a) => {
-      const { burn: _burn, use: _use, rank: _rank, declared: _declared, ...read } = a;
+      const { burn: _burn, use: _use, rank: _rank, capPct: _cap, declared: _declared, ...read } = a;
       const rank = a.tool === "claude" ? orderRank(opts.order ?? [], a.label) : undefined;
-      const rest = { ...read, ...(rank === undefined ? {} : { rank }), ...(isDeclared(a, declared) ? { declared: true as const } : {}) };
+      const cap = a.tool === "claude" ? capPct(opts.caps ?? {}, a.label) : undefined;
+      const rest = { ...read, ...(rank === undefined ? {} : { rank }), ...(cap === undefined ? {} : { capPct: cap }), ...(isDeclared(a, declared) ? { declared: true as const } : {}) };
       if (a.binding === undefined || a.error !== undefined) return rest;
       const use = a.tool === "claude" && claude !== undefined ? useOf(a, claude) : undefined;
       const window = a.binding.name;

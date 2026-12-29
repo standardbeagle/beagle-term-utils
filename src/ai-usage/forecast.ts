@@ -10,6 +10,7 @@
 //   in use       is the account whose week rose last, so a switch shows with the first point used on the new account
 //   the order    is the user's (config claudeOrder), else the soonest refill first among those with room, which is what
 //                `ai-usage pace` recommends
+//   empty        is the account's cap where it has one (config claudeCaps), else 100 % used
 //   the range    is the same forecast at SPREAD times the rate and at the rate over SPREAD. An estimate is said as a range
 //
 // The settings were chosen by replaying two days of readings (docs/pace.md, "How good the estimates are"). Not modelled,
@@ -21,7 +22,7 @@ const H = 3_600_000;
 const WEEK = 168 * H;
 
 /** Which rule made an estimate: raise it with every change to what this file forecasts, so `ai-usage score` never mixes two. */
-export const FORECAST_RULE = 2;
+export const FORECAST_RULE = 3;
 
 /** How long the recent rate is taken to go on; after it the last day's average applies. */
 export const NEAR_MS = 6 * H;
@@ -38,8 +39,9 @@ const FORGET_MS = WEEK;
 /** A reset that moved by more than this is a new week, even if the percentage did not drop. */
 export const RESET_MOVED_MS = H;
 const UNRANKED = Number.MAX_SAFE_INTEGER;
-/** A week used this far is nearly empty: not worth switching to while any other account has less used. */
-export const NEARLY_EMPTY_PCT = 90;
+/** A week with this many points left, or fewer, is nearly empty: not worth switching to while any other account has more. */
+export const NEARLY_EMPTY_LEFT = 10;
+export const NEARLY_EMPTY_PCT = 100 - NEARLY_EMPTY_LEFT;
 
 /** An estimated time and its range. */
 export interface Estimate {
@@ -62,6 +64,8 @@ export interface PoolAccount {
   /** Absent for an account known only from the readings, whose name no view has seen. */
   readonly label?: string;
   readonly usedPct: number;
+  /** Percent of the week at which it counts as empty: its cap (config claudeCaps), else 100. */
+  readonly emptyPct: number;
   readonly resetsAt: number;
   /** It is signed in on some host now; one that is not can still be switched to. */
   readonly signedIn: boolean;
@@ -175,7 +179,7 @@ function risingTogether(rises: readonly Rise[], inUse: string | undefined, now: 
 function ownUse(a: PoolAccount, rises: readonly Rise[], now: number, span: number): OwnUse {
   const pctPerHour = rateOver(rises.filter((r) => r.id === a.id), now, span);
   const emptyIn = (scale: number): number | undefined => {
-    const at = now + ((100 - a.usedPct) / (pctPerHour * scale)) * H;
+    const at = now + (Math.max(0, a.emptyPct - a.usedPct) / (pctPerHour * scale)) * H;
     return at < a.resetsAt ? at : undefined;
   };
   const [from, at, to] = [emptyIn(SPREAD), emptyIn(1), emptyIn(1 / SPREAD)];
@@ -201,6 +205,13 @@ export function orderRank(order: readonly string[], label: string | undefined): 
   const i = order.findIndex((o) => label.toLowerCase().startsWith(o.toLowerCase()));
   return i < 0 ? undefined : i;
 }
+
+/** Its cap in config claudeCaps, whose keys are labels or the start of one. */
+export function capPct(caps: Readonly<Record<string, number>>, label: string | undefined): number | undefined {
+  return Object.entries(caps).find(([name]) => label?.toLowerCase().startsWith(name.toLowerCase()) === true)?.[1];
+}
+
+const isNearlyEmpty = (a: Pick<PoolAccount, "usedPct" | "emptyPct">): boolean => a.emptyPct - a.usedPct <= NEARLY_EMPTY_LEFT;
 
 /** The order accounts are used in: the user's first, then the soonest refill. */
 export function byTurn(a: PoolAccount, b: PoolAccount): number {
@@ -231,8 +242,9 @@ function play(accounts: readonly PoolAccount[], inUse: string | undefined, now: 
   const left = new Map<string, number>();
   const end = now + horizon;
   type Playing = (typeof st)[number];
-  const open = (a: Playing, t: number): boolean => a.used < 100 && (a.blockedUntil ?? 0) <= t;
-  const first = st.find((a) => a.id === inUse && a.used < 100);
+  const open = (a: Playing, t: number): boolean => a.used < a.emptyPct && (a.blockedUntil ?? 0) <= t;
+  const nearlyEmpty = (a: Playing): boolean => a.emptyPct - a.used <= NEARLY_EMPTY_LEFT;
+  const first = st.find((a) => a.id === inUse && a.used < a.emptyPct);
   let cur = first;
   let firstDone = first === undefined;
   let emptyAt: number | undefined;
@@ -243,7 +255,7 @@ function play(accounts: readonly PoolAccount[], inUse: string | undefined, now: 
   while (t < end) {
     for (const a of st) {
       if (a.resetsAt > t) continue;
-      if (!left.has(a.id)) left.set(a.id, 100 - a.used);
+      if (!left.has(a.id)) left.set(a.id, Math.max(0, a.emptyPct - a.used));
       if (a === first) firstDone = true;
       a.used = 0;
       a.resetsAt += WEEK;
@@ -251,26 +263,26 @@ function play(accounts: readonly PoolAccount[], inUse: string | undefined, now: 
     if (cur === undefined || !open(cur, t)) {
       const opened = st.filter((a) => open(a, t)).sort(byTurn);
       // A nearly empty account takes the work only when nothing else can.
-      cur = opened.find((a) => a.used < NEARLY_EMPTY_PCT) ?? opened[0];
+      cur = opened.find((a) => !nearlyEmpty(a)) ?? opened[0];
       if (first !== undefined && (!moved || emptyAt === t)) {
         moved = true;
-        next = cur !== undefined && cur.used < NEARLY_EMPTY_PCT ? cur.id : undefined;
+        next = cur !== undefined && !nearlyEmpty(cur) ? cur.id : undefined;
       }
     }
     const nextReset = Math.min(...st.map((a) => a.resetsAt));
     const change = Math.min(end, nextReset, ...st.flatMap((a) => (a.blockedUntil !== undefined && a.blockedUntil > t ? [a.blockedUntil] : [])));
     if (cur === undefined) {
       // A short limit in the way is a wait, not the end of the week's allowance.
-      if (allEmpty.at(-1)?.refillAt !== nextReset && st.every((a) => a.used >= 100)) allEmpty.push({ at: t, refillAt: nextReset });
+      if (allEmpty.at(-1)?.refillAt !== nextReset && st.every((a) => a.used >= a.emptyPct)) allEmpty.push({ at: t, refillAt: nextReset });
       t = change;
       continue;
     }
     const isNear = t < now + NEAR_MS;
     const rate = (isNear ? near : later) * scale;
     const stop = isNear ? Math.min(change, now + NEAR_MS) : change;
-    const fullAt = rate > 0 ? t + ((100 - cur.used) / rate) * H : Infinity;
+    const fullAt = rate > 0 ? t + ((cur.emptyPct - cur.used) / rate) * H : Infinity;
     if (fullAt <= stop) {
-      cur.used = 100;
+      cur.used = cur.emptyPct;
       t = fullAt;
       if (cur === first && !firstDone) {
         emptyAt = t;
@@ -301,6 +313,8 @@ export interface CurrentWeek {
 export interface ForecastOptions {
   /** Config claudeOrder. */
   readonly order?: readonly string[];
+  /** Config claudeCaps. */
+  readonly caps?: Readonly<Record<string, number>>;
   /** Names of accounts that are signed in nowhere now, from earlier views. */
   readonly known?: ReadonlyMap<string, string>;
   /** Config claudeAccounts: the accounts always listed (away.ts). */
@@ -362,7 +376,7 @@ export function forecastClaude(samples: readonly Sample[], current: readonly Cur
     const recorded = limit !== undefined && limit.usedPct >= 100 ? limit.resetsAt : undefined;
     const blockedUntil = c?.blockedUntil ?? (c?.usedPct === undefined ? recorded : undefined);
     accounts.push({
-      id, ...(label === undefined ? {} : { label }), usedPct: Math.max(0, Math.min(100, usedPct)), resetsAt, signedIn: c !== undefined,
+      id, ...(label === undefined ? {} : { label }), usedPct: Math.max(0, Math.min(100, usedPct)), emptyPct: capPct(opts.caps ?? {}, label) ?? 100, resetsAt, signedIn: c !== undefined,
       ...(place === undefined ? {} : { rank: place }),
       ...(blockedUntil === undefined || blockedUntil <= now ? {} : { blockedUntil }),
       ...(lastRead === undefined ? {} : { lastRead }),
@@ -387,13 +401,13 @@ export function forecastClaude(samples: readonly Sample[], current: readonly Cur
   const switchedAt = switchTime(rises, inUse, (id) => usedBy.get(id) ?? 0);
 
   accounts.sort((a, b) =>
-    Number(b.id === inUse) - Number(a.id === inUse) || Number(a.usedPct >= 100) - Number(b.usedPct >= 100) || byTurn(a, b));
+    Number(b.id === inUse) - Number(a.id === inUse) || Number(a.usedPct >= a.emptyPct) - Number(b.usedPct >= b.emptyPct) || byTurn(a, b));
   const run = (scale: number): Run => play(accounts, inUse, now, near, later, scale);
   const [fast, mid, slow] = [run(SPREAD), run(1), run(1 / SPREAD)];
-  const next = mid.moved ? mid.next : accounts.find((a) => a.id !== inUse && a.usedPct < NEARLY_EMPTY_PCT && a.blockedUntil === undefined)?.id;
-  const goodAt = (a: PoolAccount): number => (a.usedPct >= NEARLY_EMPTY_PCT ? a.resetsAt : a.blockedUntil ?? now);
+  const next = mid.moved ? mid.next : accounts.find((a) => a.id !== inUse && !isNearlyEmpty(a) && a.blockedUntil === undefined)?.id;
+  const goodAt = (a: PoolAccount): number => (isNearlyEmpty(a) ? a.resetsAt : a.blockedUntil ?? now);
   const nextFrom = next !== undefined ? undefined
-    : accounts.filter((a) => a.id !== inUse && goodAt(a) > now).map((a) => ({ id: a.id, at: goodAt(a), ...(a.usedPct < NEARLY_EMPTY_PCT ? { frees: true } : {}) })).sort((a, b) => a.at - b.at)[0];
+    : accounts.filter((a) => a.id !== inUse && goodAt(a) > now).map((a) => ({ id: a.id, at: goodAt(a), ...(!isNearlyEmpty(a) ? { frees: true } : {}) })).sort((a, b) => a.at - b.at)[0];
   const emptyAt = mid.emptyAt === undefined ? undefined
     : { at: mid.emptyAt, from: fast.emptyAt ?? mid.emptyAt, ...(slow.emptyAt === undefined ? {} : { to: slow.emptyAt }) };
   // The three runs are about the same time only where the same refill ends it.
