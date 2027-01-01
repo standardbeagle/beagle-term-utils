@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { latestFile, readLatest, writeLatest } from "./latest.ts";
+import { CODE_STAMP, codeStamp, latestFile, readLatest, writeLatest } from "./latest.ts";
 
 const parse = (v: unknown): { n: number } | undefined =>
   typeof v === "object" && v !== null && typeof (v as { n?: unknown }).n === "number" ? { n: (v as { n: number }).n } : undefined;
@@ -23,9 +23,34 @@ test("no file, a torn or foreign file, or a model the view does not recognise re
   const dir = mkdtempSync(join(tmpdir(), "latest-"));
   assert.equal(readLatest(join(dir, "none.json"), parse), undefined);
   const file = join(dir, "v.json");
-  for (const text of ["{\"v\":1,\"at\":5,\"mod", "[]", "{\"v\":2,\"at\":5,\"model\":{\"n\":1}}", "{\"v\":1,\"model\":{\"n\":1}}",
-    "{\"v\":1,\"at\":5,\"model\":{\"x\":1}}"]) {
+  const good = { v: 1, code: CODE_STAMP, at: 5, model: { n: 1 } };
+  writeFileSync(file, JSON.stringify(good));
+  assert.deepEqual(readLatest(file, parse), { model: { n: 1 }, at: 5 });
+  for (const text of [JSON.stringify(good).slice(0, -8), "[]", ...[{ v: 2 }, { at: undefined }, { model: { x: 1 } }]
+    .map((other) => JSON.stringify({ ...good, ...other }))]) {
     writeFileSync(file, text);
     assert.equal(readLatest(file, parse), undefined, text);
   }
+});
+
+test("a model that other code wrote reads as nothing: a watcher from before an update, with or without a stamp", () => {
+  const file = join(mkdtempSync(join(tmpdir(), "latest-")), "v.json");
+  for (const code of [undefined, "0123456789abcdef"]) {
+    writeFileSync(file, JSON.stringify({ v: 1, code, at: 5, model: { n: 1 } }));
+    assert.equal(readLatest(file, parse), undefined, String(code));
+  }
+});
+
+test("the stamp changes with a source's text or name, not with a test", () => {
+  const src = mkdtempSync(join(tmpdir(), "stamp-"));
+  mkdirSync(join(src, "lib"));
+  writeFileSync(join(src, "lib", "a.ts"), "1");
+  const first = codeStamp(src);
+  writeFileSync(join(src, "lib", "a.test.ts"), "1");
+  assert.equal(codeStamp(src), first);
+  writeFileSync(join(src, "b.ts"), "");
+  const second = codeStamp(src);
+  assert.notEqual(second, first);
+  writeFileSync(join(src, "lib", "a.ts"), "2");
+  assert.notEqual(codeStamp(src), second);
 });
