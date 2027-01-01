@@ -58,6 +58,8 @@ export interface AccountUse {
 export interface UsageModel {
   readonly at: number;
   readonly accounts: readonly AccountView[];
+  /** What was not read, so that an account missing from `accounts` may still be signed in there: a host, or one place on
+   * a host that was read ("box1 win", named as in AccountView.hosts). */
   readonly hostErrors: readonly { readonly host: string; readonly error: string }[];
   readonly hostsProbed: number;
   /** Every host read, with why not where it was not. */
@@ -183,12 +185,22 @@ export function withOwnAnswers(local: HostProbe, remote: readonly HostProbe[]): 
   return remote.map((r) => (r.result?.machineId === mine.machineId ? { ...r, result: { ...r.result, accounts: r.result.accounts.map(answered) } } : r));
 }
 
+/** One entry per place of this host whose sign-ins could not all be read. */
+function unreadPlaces(p: HostProbe): { host: string; error: string }[] {
+  const byPlace = new Map<string, string[]>();
+  for (const u of p.result?.unread ?? []) {
+    const place = placeOf(p.host, u.where);
+    byPlace.set(place, [...(byPlace.get(place) ?? []), `${u.path} (${u.error})`]);
+  }
+  return [...byPlace].map(([host, files]) => ({ host, error: `sign-ins not read: ${files.join(", ")}` }));
+}
+
 export function buildModel(probes: readonly HostProbe[], at: number, here?: string): UsageModel {
   return {
     at,
     ...(here === undefined ? {} : { here }),
     accounts: mergeAccounts(probes),
-    hostErrors: probes.flatMap((p) => (p.error === undefined ? [] : [{ host: p.host, error: p.error }])),
+    hostErrors: probes.flatMap((p) => (p.error === undefined ? unreadPlaces(p) : [{ host: p.host, error: p.error }])),
     hostsProbed: probes.length,
     hosts: probes.map((p) => (p.error === undefined ? { host: p.host } : { host: p.host, error: p.error })),
   };
