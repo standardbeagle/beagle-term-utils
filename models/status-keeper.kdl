@@ -9,11 +9,13 @@
 //   Stale    the server restarted under a Kept watcher: none runs, and the remembered id names the old server
 //
 // Events: the session server restarts (every operation ends; a remembered id names the old server), the watcher
-// crashes, someone starts one by hand, the keeper ticks. One copy at most, and a tick after any loss brings one back.
+// crashes, someone starts one by hand, the keeper ticks, a deploy installs new code. One copy at most, a tick after any
+// loss brings one back, and no watcher goes on with the code from before a deploy.
 //
-// Checked only: the rule is unit-tested in src/ai-usage/service.test.ts. models/unprotected/status-keeper.kdl trusts a
+// The rules are tested in src/ai-usage/service.test.ts, which also checks this model. models/unprotected/status-keeper.kdl trusts a
 // remembered id the server does not list as running and must fail never-down-after-a-tick; status-keeper-upgrade.kdl
-// distrusts one that runs because the server is a new one, and must fail one-copy.
+// distrusts one that runs because the server is a new one, and must fail one-copy; status-keeper-deploy.kdl
+// installs without the restart, and must fail on-the-installed-code.
 model "status-keeper"
 fixture "one-host"
 actor "timer" role="timer"
@@ -29,6 +31,7 @@ machine "Watcher" {
 
     field "copies" type="int" initial="0" observe="ai-usage --status watchers running"
     field "ticksDown" type="int" initial="0" observe="keeper ticks that found it down and left it down"
+    field "oldCode" type="int" initial="0" observe="1 while the running watcher is on code from before the last deploy"
 
     instance "w" initial="Down"
 
@@ -68,6 +71,15 @@ machine "Watcher" {
         move from="Stale" to="Stale"
         roles "timer"
     }
+    action "deploy" environment=#true description="install.sh puts new code in place and runs ai-usage service restart: a running watcher is replaced, none is started" {
+        move from="Kept" to="Kept" { set "copies" "1"; set "oldCode" "0"; }
+        move from="Handed" to="Kept" { set "copies" "1"; set "oldCode" "0"; }
+        move from="ByHand" to="Kept" { set "copies" "1"; set "oldCode" "0"; }
+        move from="AddOn" to="AddOn" { set "copies" "1"; set "oldCode" "0"; }
+        move from="Down" to="Down"
+        move from="Stale" to="Stale"
+        roles "timer"
+    }
     action "serverRestarts" environment=#true description="the session server restarts: every operation ends" {
         move from="Kept" to="Stale" { set "copies" "0"; }
         move from="Handed" to="Stale" { set "copies" "0"; }
@@ -81,3 +93,4 @@ machine "Watcher" {
 
 invariant "one-copy" "w.copies <= 1"
 invariant "never-down-after-a-tick" "w.ticksDown == 0"
+invariant "on-the-installed-code" "w.oldCode == 0"
