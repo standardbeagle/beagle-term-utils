@@ -3,6 +3,7 @@
 //   ai-usage service install   start the watcher now and keep it running from now on
 //   ai-usage service check     is it running (exit 0) or not (exit 1); what keeps it
 //   ai-usage service ensure    start it when it is not running (what the keeper runs every minute)
+//   ai-usage service restart   replace a running watcher by one that runs the installed code (install.sh runs it)
 //   ai-usage service remove    stop it and stop keeping it
 //
 // A status item belongs to the process that set it and goes when that process ends, so the watcher has to live under
@@ -29,6 +30,7 @@ export const SERVICE_USAGE = `ai-usage service — keep the status-bar item runn
   ai-usage service install   start the --status watcher now, and keep it running after BeagleTerm restarts
   ai-usage service check     exit 0 when it runs, 1 when it does not or its keeper fails; says what keeps it
   ai-usage service ensure    start it if it is not running (the keeper runs this every minute)
+  ai-usage service restart   replace the running watcher by one on the installed code; starts nothing where none runs
   ai-usage service remove    stop it and stop keeping it
 
 It keeps it as a BeagleTerm add-on where BeagleTerm has add-ons (bctl addon), else with a systemd user timer.`;
@@ -83,6 +85,20 @@ export function leftovers(kept: KeptOp | undefined, server: ServerView, addonPro
   const ours = `op-${addonProcess}`;
   return [...new Set([...(kept === undefined ? [] : [kept.operationId]), ...server.itemOwnerOps])]
     .filter((id) => id !== ours && server.running.has(id));
+}
+
+/** What a restart does. `end` are the watchers to end first; then the add-on, or else the timer or ensure, starts one. */
+export type Restart =
+  | { readonly kind: "none" }
+  | { readonly kind: "addon"; readonly end: readonly string[] }
+  | { readonly kind: "watcher"; readonly end: readonly string[] };
+
+/** Every running watcher is on the code it was started with, so all of them go and one comes back, from its keeper. */
+export function restartPlan(addon: ReturnType<typeof addonIn>, kept: KeptOp | undefined, server: ServerView): Restart {
+  const own = addon?.on === true ? addon.processId : undefined;
+  const others = leftovers(kept, server, own ?? "");
+  if (others.length === 0 && (own === undefined || !server.running.has(`op-${own}`))) return { kind: "none" };
+  return { kind: addon?.on === true ? "addon" : "watcher", end: others };
 }
 
 /** `bctl op list` and `bctl status list --json`, read into a ServerView. */
@@ -175,6 +191,60 @@ async function ensure(out: (s: string) => void): Promise<number> {
   }
   writeKept(file, { operationId: id, daemonInstanceId: view.daemonInstanceId });
   out(`ai-usage service: started the watcher (${id})`);
+  return 0;
+}
+
+/** End an operation and wait until it has ended: one still going would count as the running watcher. Returns the error
+ * text, or undefined. */
+async function endOp(id: string): Promise<string | undefined> {
+  const cancel = await run(BEAGLECTL, ["op", "cancel", id], { timeoutMs: 30_000 });
+  if (cancel.code !== 0) return cancel.stderr.trim() || `bctl exited ${String(cancel.code)}`;
+  // 124: it still runs; 75: the server had no place for the wait. Any other code says that it is over.
+  const wait = await run(BEAGLECTL, ["op", "wait", id, "--timeout", "30"], { timeoutMs: 40_000 });
+  return wait.code === null || wait.code === 124 || wait.code === 75 ? "it has not ended yet" : undefined;
+}
+
+async function restart(out: (s: string) => void): Promise<number> {
+  const list = await run(BEAGLECTL, ["op", "list"], { timeoutMs: 20_000 });
+  if (list.code === null && list.stderr.includes("ENOENT")) {
+    out("ai-usage service: no BeagleTerm here, so no watcher to restart");
+    return 0;
+  }
+  // Both are needed: without the items, a watcher started by hand would pass for none.
+  const items = await bctlJson(["status", "list", "--json"]);
+  const view = items === undefined ? undefined : serverView(parseJson(list.stdout), items);
+  if (view === undefined) {
+    out("ai-usage service: no BeagleTerm session server answered; nothing restarted");
+    return 1;
+  }
+  const plan = restartPlan(addonIn(await bctlJson(["addon", "list", "--json"])), readKept(stateFile()), view);
+  if (plan.kind === "none") {
+    out("ai-usage service: no watcher runs, so none was restarted");
+    return 0;
+  }
+  for (const id of plan.end) {
+    const error = await endOp(id);
+    if (error !== undefined) {
+      out(`ai-usage service: the watcher ${id} was not restarted and may still run the earlier code: ${error}`);
+      return 1;
+    }
+  }
+  if (plan.kind === "addon") {
+    const r = await run(BEAGLECTL, ["addon", "restart", ADDON], { timeoutMs: 60_000 });
+    if (r.code !== 0) {
+      out(`ai-usage service: the add-on ${ADDON} was not restarted: ${r.stderr.trim() || `bctl exited ${String(r.code)}`}`);
+      return 1;
+    }
+    out(`ai-usage service: restarted the add-on ${ADDON}`);
+    return 0;
+  }
+  if (!existsSync(join(unitDir(), `${UNIT}.timer`))) return ensure(out);
+  // Through the timer's own unit, as install does: systemd runs one at a time, so a tick just now cannot start a second.
+  if (!(await systemctl(["start", `${UNIT}.service`]))) {
+    out(`ai-usage service: the earlier watcher ended, but the timer could not start a new one: journalctl --user -u ${UNIT}.service says why`);
+    return 1;
+  }
+  out(`ai-usage service: restarted the watcher, through ${UNIT}.timer`);
   return 0;
 }
 
@@ -304,6 +374,7 @@ export async function serviceMain(argv: readonly string[]): Promise<number> {
     case "install": return install(out);
     case "ensure": return ensure(out);
     case "check": return check(out);
+    case "restart": return restart(out);
     case "remove": return remove(out);
     case undefined:
     default:

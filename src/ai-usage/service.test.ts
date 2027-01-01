@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -114,5 +115,87 @@ test("check names the add-on only where it is registered and on, else the timer,
     assert.match(keeperWords(addon, true, false), /^the systemd user timer/);
     assert.match(keeperWords(addon, true, true), /^nothing: the last run/);
     assert.match(keeperWords(addon, false, false), /^nothing \(ai-usage service install\)/);
+  }
+});
+
+/** `ai-usage service restart` end to end, against a beaglectl and a systemctl that keep their operations as files. Each
+ * running watcher has an item up; `addon` is the process the add-on runs as. */
+function restarted(opts: { running: string[]; kept?: string; addon?: string; timer?: boolean; stuck?: boolean }): { code: number | null; out: string; running: string[]; calls: string[] } {
+  const home = mkdtempSync(join(tmpdir(), "btu-restart-"));
+  try {
+    const at = (...p: string[]): string => join(home, ...p);
+    const script = (name: string, body: string): void => {
+      writeFileSync(at("bin", name), `#!/usr/bin/env bash\ncd "${home}"\necho "${name} $*" >> calls\n${body}\n`);
+      chmodSync(at("bin", name), 0o755);
+    };
+    for (const d of ["bin", "ops"]) mkdirSync(at(d));
+    for (const id of opts.running) writeFileSync(at("ops", id), "");
+    if (opts.addon !== undefined) writeFileSync(at("addon"), opts.addon);
+    script("beaglectl", `list() { sep=; for f in ops/*; do [ -e "$f" ] || continue; id=\${f#ops/}; printf "$sep$1" "\${id#op-}"; sep=,; done; }
+case "$1 $2" in
+  "op list") echo "{\\"daemonInstanceId\\":\\"d1\\",\\"operations\\":[$(list '{"operationId":"op-%s","state":"running"}')]}" ;;
+  "status list") echo "{\\"items\\":[$(list '{"key":"ai-usage","ownerProcessId":"%s"}')]}" ;;
+  "op cancel") ${opts.stuck === true ? ":" : "rm \"ops/$3\""} ;;
+  "op wait") [ ! -e "ops/$3" ] || exit 124; exit 130 ;;
+  "op start") touch ops/op-new; echo '{"operationId":"op-new"}' ;;
+  "addon list") [ -f addon ] || exit 2; echo "{\\"addons\\":[{\\"name\\":\\"ai-usage\\",\\"enabled\\":true,\\"processId\\":\\"$(cat addon)\\"}]}" ;;
+  "addon restart") rm -f "ops/op-$(cat addon)"; touch ops/op-new ;;
+esac`);
+    // The timer's unit runs ensure, which starts one where none runs.
+    script("systemctl", "[ -n \"$(ls ops)\" ] || touch ops/op-new");
+    if (opts.timer === true) {
+      mkdirSync(at("config", "systemd", "user"), { recursive: true });
+      writeFileSync(at("config", "systemd", "user", "ai-usage-status.timer"), "");
+    }
+    if (opts.kept !== undefined) {
+      mkdirSync(at(".local", "state", "beagle-term-utils"), { recursive: true });
+      writeFileSync(at(".local", "state", "beagle-term-utils", "ai-usage-status.json"), JSON.stringify({ operationId: opts.kept, daemonInstanceId: "d1" }));
+    }
+    const r = spawnSync(process.execPath, [join(import.meta.dirname, "main.ts"), "service", "restart"], {
+      encoding: "utf8",
+      env: { ...process.env, HOME: home, XDG_CONFIG_HOME: at("config"), PATH: `${at("bin")}:${process.env["PATH"] ?? ""}`, FLEET_VIEWS_BEAGLECTL: at("bin", "beaglectl") },
+    });
+    const calls = existsSync(at("calls")) ? readFileSync(at("calls"), "utf8").trim().split("\n") : [];
+    return { code: r.status, out: r.stdout + r.stderr, running: readdirSync(at("ops")), calls: calls.filter((c) => /cancel|start/.test(c)) };
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+test("restart replaces the watcher through what keeps it: the add-on, the timer, or an operation started by hand", () => {
+  const addon = restarted({ running: ["op-a"], addon: "a" });
+  assert.deepEqual([addon.code, addon.running, addon.calls], [0, ["op-new"], ["beaglectl addon restart ai-usage"]], addon.out);
+  const both = restarted({ running: ["op-a", "op-hand"], addon: "a" });
+  assert.deepEqual([both.code, both.running, both.calls], [0, ["op-new"], ["beaglectl op cancel op-hand", "beaglectl addon restart ai-usage"]], both.out);
+  const timer = restarted({ running: ["op-t"], kept: "op-t", timer: true });
+  assert.deepEqual([timer.code, timer.running, timer.calls], [0, ["op-new"], ["beaglectl op cancel op-t", "systemctl --user start ai-usage-status.service"]], timer.out);
+  const hand = restarted({ running: ["op-hand"] });
+  assert.deepEqual([hand.code, hand.running, hand.calls[0]], [0, ["op-new"], "beaglectl op cancel op-hand"], hand.out);
+  assert.match(hand.calls[1] ?? "", /^beaglectl op start .*ai-usage --status$/);
+});
+
+test("restart starts nothing where no watcher runs, and no second one beside a watcher that does not end", () => {
+  for (const opts of [{}, { timer: true, kept: "op-gone" }, { addon: "gone" }]) {
+    const none = restarted({ running: [], ...opts });
+    assert.deepEqual([none.code, none.running, none.calls], [0, [], []], none.out);
+  }
+  const stuck = restarted({ running: ["op-t"], kept: "op-t", timer: true, stuck: true });
+  assert.deepEqual([stuck.code, stuck.running, stuck.calls], [1, ["op-t"], ["beaglectl op cancel op-t"]], stuck.out);
+});
+
+const hasStatewalk = spawnSync("statewalk", ["--version"]).status === 0;
+
+test("the keeper's model holds, and without the restart a deploy leaves old code running", { skip: !hasStatewalk && "needs statewalk" }, () => {
+  const out = mkdtempSync(join(tmpdir(), "statewalk-"));
+  const check = (model: string): { status: number | null; stdout: string } =>
+    spawnSync("statewalk", ["check", join(import.meta.dirname, "..", "..", "models", model), "--out", out], { encoding: "utf8", timeout: 120_000 });
+  try {
+    const kept = check("status-keeper.kdl");
+    assert.equal(kept.status, 0, kept.stdout);
+    const left = check("unprotected/status-keeper-deploy.kdl");
+    assert.notEqual(left.status, 0);
+    assert.match(left.stdout, /VIOLATION invariant on-the-installed-code /);
+  } finally {
+    rmSync(out, { recursive: true, force: true });
   }
 });
