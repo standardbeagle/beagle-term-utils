@@ -377,6 +377,9 @@ The probe prints only account ids, emails, plans and percentages. It never refre
 a refresh here would sign out the CLI that owns the login. An expired token shows as "no new reading until <tool> next
 refreshes it".
 
+Only a file that is not there means "no sign-in". One that is there and cannot be read (no permission, half-written
+JSON) is listed with the hosts not read, by its place (`box1 win`), path and error, never its content.
+
 Equal account ids are one account. The best read of it is kept (no error, the most windows), along with any readable
 name another host had for it. "Left" is the tightest window: the one with the least left, then the soonest reset.
 

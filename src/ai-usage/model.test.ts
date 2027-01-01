@@ -133,6 +133,24 @@ test("accounts sort by tool, then readable before failed, then most headroom", (
   assert.deepEqual(merged.map((a) => a.label), ["high", "low", "broken", "gpt", "go"]);
 });
 
+test("sign-in files that could not be read: one host error per place; the host itself was read", () => {
+  const box: HostProbe = { host: "box1", result: { machineId: "box1", hostname: "box1", accounts: [acct({ id: "claude:a" })], unread: [
+    { where: "wsl", tool: "claude", path: "/h/.claude-accounts", error: "EACCES" },
+    { where: "win", tool: "claude", path: "/w/.claude/.credentials.json", error: "EACCES" },
+    { where: "win", tool: "codex", path: "/w/.codex/auth.json", error: "not valid JSON" },
+    { where: "acct:second", tool: "claude", path: "/h/second/.claude.json", error: "EIO" },
+  ] } };
+  const m = buildModel([box, { host: "down", error: "unreachable" }], NOW);
+  assert.deepEqual(m.hostErrors, [
+    { host: "box1", error: "sign-ins not read: /h/.claude-accounts (EACCES)" },
+    { host: "box1 win", error: "sign-ins not read: /w/.claude/.credentials.json (EACCES), /w/.codex/auth.json (not valid JSON)" },
+    { host: "box1 acct:second", error: "sign-ins not read: /h/second/.claude.json (EIO)" },
+    { host: "down", error: "unreachable" },
+  ]);
+  assert.deepEqual(m.hosts, [{ host: "box1" }, { host: "down", error: "unreachable" }]);
+  assert.equal(m.accounts.length, 1, "what was read stays");
+});
+
 test("this host's own probe stands in only when no machines.txt row reached it", () => {
   const local = host("hub-laptop", [], "m-hub");
   assert.deepEqual(dropDuplicateHosts(local, [host("hub", [], "m-hub"), host("runner1", [], "m-b1")]).map((p) => p.host),

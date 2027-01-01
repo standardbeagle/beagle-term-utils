@@ -340,6 +340,8 @@ function hostsAndProviders(m: UsageModel, now: number, opts: PanelOptions): Html
   const part = new Set(opts.partTime ?? []);
   const asleep = m.hosts.filter((h) => h.error !== undefined && part.has(h.host));
   const down = m.hosts.filter((h) => h.error !== undefined && !part.has(h.host));
+  // Places on hosts that were read: their chip is "read", so they get a note of their own.
+  const places = m.hostErrors.filter((e) => !m.hosts.some((h) => h.host === e.host && h.error !== undefined));
   const unread = m.accounts.filter((a) => a.error !== undefined);
   const chips = m.hosts.map((h) => {
     const kind = h.error === undefined ? "ok" : part.has(h.host) ? "asleep" : "bad";
@@ -349,6 +351,7 @@ function hostsAndProviders(m: UsageModel, now: number, opts: PanelOptions): Html
     `${String(m.hosts.length - down.length - asleep.length)} hosts read`,
     asleep.length === 0 ? "" : `${String(asleep.length)} asleep`,
     down.length === 0 ? "" : `${String(down.length)} not read`,
+    places.length === 0 ? "" : `sign-ins not read in ${String(places.length)} place${places.length === 1 ? "" : "s"}`,
     unread.length === 0 ? "" : `${String(unread.length)} account${unread.length === 1 ? "" : "s"} not read`,
   ].filter((x) => x !== "").join(" · ");
   const filters = m.accounts.length === 0 ? "" : filterBar([
@@ -357,7 +360,7 @@ function hostsAndProviders(m: UsageModel, now: number, opts: PanelOptions): Html
   ]);
   return html`<details class="more" id="hosts"><summary>Hosts and providers <span class="muted">${summary}</span></summary>
 <div class="hosts">${chips}</div>
-${down.map((h) => html`<div class="note bad"><b>${h.host}</b> ${h.error ?? ""}</div>`)}
+${[...down, ...places].map((h) => html`<div class="note bad"><b>${h.host}</b> ${h.error ?? ""}</div>`)}
 ${asleep.map((h) => html`<div class="note"><b>${h.host}</b> <span class="muted">asleep by design (runs part of the time); not an error</span></div>`)}
 ${unread.map((a) => html`<div class="note"><b>${PROVIDER[a.tool]} ${shortName(a.label)}</b>${a.plan === undefined ? "" : html` <span class="muted">${a.plan}</span>`} <span class="muted">${splitInstants(errorWords(a.error ?? "")).map((s) => typeof s === "number" ? localTime(s, now) : html`${s}`)}</span></div>`)}
 ${filters}

@@ -131,6 +131,18 @@ test("hosts and providers: collapsed at the bottom; a part-time host is asleep, 
   assert.ok(html.indexOf('<details class="more"') > html.indexOf('<section class="details"'));
 });
 
+test("a sign-in file that could not be read on a host that was: a note for its place, the host still counts as read", () => {
+  const box = { host: "box1", result: { machineId: "box1", hostname: "box1", accounts: [], unread: [
+    { where: "wsl", tool: "claude" as const, path: "/h/.claude/.credentials.json", error: "EACCES" },
+    { where: "win", tool: "codex" as const, path: "/w/.codex/auth.json", error: "not valid JSON" },
+  ] } };
+  const html = renderPanel(buildModel([box, { host: "down", error: "timed out" }], NOW, "box1"), NOW).value;
+  assert.match(html, /<span class="muted">1 hosts read · 1 not read · sign-ins not read in 2 places<\/span>/);
+  assert.match(html, /<div class="note bad"><b>box1<\/b> sign-ins not read: \/h\/\.claude\/\.credentials\.json \(EACCES\)<\/div>/);
+  assert.match(html, /<div class="note bad"><b>box1 win<\/b> sign-ins not read: \/w\/\.codex\/auth\.json \(not valid JSON\)<\/div>/);
+  assert.equal(html.match(/<div class="note bad"><b>down<\/b>/g)?.length, 1, "a host not read is said once");
+});
+
 test("notes: only used or unused is kept; a missing or broken file is no notes", () => {
   assert.deepEqual([...notes.holidayReset], [["bob@example.com", "unused"], ["carol@example.com", "used"]]);
   assert.equal(parseNotes(undefined).holidayReset.size, 0);

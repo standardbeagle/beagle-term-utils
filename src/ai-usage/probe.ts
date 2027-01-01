@@ -7,7 +7,7 @@
 // the login; an expired access token is reported as "unknown until <tool> next refreshes it".
 
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { hostname, homedir } from "node:os";
 import { join } from "node:path";
 
@@ -43,10 +43,24 @@ export interface Account {
   readonly retryAfterMs?: number;
 }
 
+/** A sign-in file, or a folder of them, that is there and could not be read: whether anyone is signed in there is not
+ * known. One that is not there is no sign-in, and is not listed. */
+export interface Unread {
+  /** As Account.where. */
+  readonly where: string;
+  /** Whose sign-in it is; absent for the folder of Windows profiles, which holds every tool's. */
+  readonly tool?: Tool;
+  readonly path: string;
+  /** The system's error code or what is wrong with the JSON; never the file's content, nor the parser's words, which quote it. */
+  readonly error: string;
+}
+
 export interface ProbeResult {
   readonly machineId: string;
   readonly hostname: string;
   readonly accounts: readonly Account[];
+  /** Absent when everything that is there was read. */
+  readonly unread?: readonly Unread[];
 }
 
 type J = Readonly<Record<string, unknown>>;
@@ -74,13 +88,21 @@ function list(v: J | undefined, k: string): J[] {
   const x = v?.[k];
   return Array.isArray(x) ? x.filter(isJ) : [];
 }
-function readJson(path: string): J | undefined {
+/** What `read` makes of `path`; undefined when nothing is there, and when it could not be read, which goes on `unread`. */
+function readAt<T>(path: string, from: Pick<Unread, "where" | "tool">, unread: Unread[], read: (path: string) => T): T | undefined {
   try {
-    const v: unknown = JSON.parse(readFileSync(path, "utf8"));
-    return isJ(v) ? v : undefined;
-  } catch {
+    return read(path);
+  } catch (e) {
+    const code = e instanceof Error && "code" in e && typeof e.code === "string" ? e.code : undefined;
+    if (code !== "ENOENT" && code !== "ENOTDIR") unread.push({ ...from, path, error: code ?? (e instanceof SyntaxError ? "not valid JSON" : "read failed") });
     return undefined;
   }
+}
+function readJson(path: string, from: Pick<Unread, "where" | "tool">, unread: Unread[]): J | undefined {
+  const v = readAt(path, from, unread, (p): unknown => JSON.parse(readFileSync(p, "utf8")));
+  if (v === undefined || isJ(v)) return v;
+  unread.push({ ...from, path, error: "not a JSON object" });
+  return undefined;
 }
 function epochMs(v: string | number | undefined): number | undefined {
   if (v === undefined) return undefined;
@@ -238,16 +260,11 @@ export interface ClaudeConfig {
 
 /** The per-account config dirs: every dir in $CLAUDE_ACCOUNTS_DIR (default ~/.claude-accounts), each run as
  * CLAUDE_CONFIG_DIR=<that dir>. Its place is "acct:<dir name>", so a launcher can find the dir an account lives in. */
-export function claudeConfigs(home: string, where: string, accountsDir?: string): ClaudeConfig[] {
+export function claudeConfigs(home: string, where: string, accountsDir?: string, unread: Unread[] = []): ClaudeConfig[] {
   const out: ClaudeConfig[] = [{ dir: join(home, ".claude"), state: join(home, ".claude.json"), where }];
   if (accountsDir === undefined) return out;
-  let names: string[];
-  try {
-    names = readdirSync(accountsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
-  } catch {
-    return out;
-  }
-  for (const name of names) {
+  const dirs = readAt(accountsDir, { where, tool: "claude" }, unread, (p) => readdirSync(p, { withFileTypes: true })) ?? [];
+  for (const name of dirs.filter((d) => d.isDirectory()).map((d) => d.name).sort()) {
     if (!/^[A-Za-z0-9_-]+$/.test(name)) continue;
     const dir = join(accountsDir, name);
     out.push({ dir, state: join(dir, ".claude.json"), where: `acct:${name}` });
@@ -255,13 +272,18 @@ export function claudeConfigs(home: string, where: string, accountsDir?: string)
   return out;
 }
 
-export async function claude(c: ClaudeConfig): Promise<Account | undefined> {
+export async function claude(c: ClaudeConfig, unread: Unread[] = []): Promise<Account | undefined> {
   const where = c.where;
-  const creds = o(readJson(join(c.dir, ".credentials.json")), "claudeAiOauth");
+  const from = { where, tool: "claude" as const };
+  const creds = o(readJson(join(c.dir, ".credentials.json"), from, unread), "claudeAiOauth");
   const token = s(creds, "accessToken");
   if (token === undefined) return undefined;
-  const acct = o(readJson(c.state), "oauthAccount");
-  const id = s(acct, "accountUuid") ?? s(creds, "accountUuid") ?? fingerprint(token);
+  const before = unread.length;
+  const acct = o(readJson(c.state, from, unread), "oauthAccount");
+  const known = s(acct, "accountUuid") ?? s(creds, "accountUuid");
+  // The account's id is in the state file that could not be read: under the token's hash it would be a second account.
+  if (known === undefined && unread.length > before) return undefined;
+  const id = known ?? fingerprint(token);
   // "default_claude_max_20x" under subscriptionType "max": the plan is "max 20x".
   const tier = s(creds, "rateLimitTier")?.replace(/^default_claude_(max_)?/, "").replace(/_/g, " ");
   const base = {
@@ -369,18 +391,19 @@ async function codexAccount(l: CodexLogin): Promise<Account> {
   }
 }
 
-function codexLogins(home: string, where: string): CodexLogin[] {
+function codexLogins(home: string, where: string, unread: Unread[]): CodexLogin[] {
   const out: CodexLogin[] = [];
-  const tokens = o(readJson(join(home, ".codex", "auth.json")), "tokens");
+  const tokens = o(readJson(join(home, ".codex", "auth.json"), { where, tool: "codex" }, unread), "tokens");
   const access = s(tokens, "access_token");
   if (access !== undefined) {
     out.push({ access, ...opt("accountId", s(tokens, "account_id")), ...opt("idToken", s(tokens, "id_token")), where, owner: "codex" });
   }
   // CLIProxyAPI's ChatGPT logins, one file per account.
-  const dir = join(home, ".cli-proxy-api");
-  if (where === "wsl" && existsSync(dir)) {
-    for (const f of readdirSync(dir).filter((x) => x.startsWith("codex-") && x.endsWith(".json"))) {
-      const c = readJson(join(dir, f));
+  if (where === "wsl") {
+    const dir = join(home, ".cli-proxy-api");
+    const from = { where: "cliproxy", tool: "codex" as const };
+    for (const f of (readAt(dir, from, unread, (p) => readdirSync(p)) ?? []).filter((x) => x.startsWith("codex-") && x.endsWith(".json"))) {
+      const c = readJson(join(dir, f), from, unread);
       const tok = s(c, "access_token");
       if (tok === undefined || c?.["disabled"] === true) continue;
       out.push({
@@ -421,8 +444,8 @@ export function agyWindows(models: J): UsageWindow[] {
     .map(([name, p]) => ({ name, usedPct: Math.round((1 - p.left) * 1000) / 10, ...opt("resetsAt", p.resetsAt) }));
 }
 
-async function agy(home: string, where: string): Promise<Account | undefined> {
-  const file = readJson(join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"));
+async function agy(home: string, where: string, unread: Unread[]): Promise<Account | undefined> {
+  const file = readJson(join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"), { where, tool: "agy" }, unread);
   const tok = o(file, "token");
   const access = s(tok, "access_token");
   if (access === undefined) return undefined;
@@ -450,8 +473,8 @@ async function agy(home: string, where: string): Promise<Account | undefined> {
 
 const GO_SLOTS = ["opencode-go", "opencode-go-2", "opencode-go-3"];
 
-async function opencode(home: string): Promise<Account[]> {
-  const auth = readJson(join(home, ".local", "share", "opencode", "auth.json"));
+async function opencode(home: string, unread: Unread[]): Promise<Account[]> {
+  const auth = readJson(join(home, ".local", "share", "opencode", "auth.json"), { where: "opencode", tool: "opencode" }, unread);
   if (auth === undefined) return [];
   const key = (name: string): string | undefined => s(o(auth, name), "key");
   const jobs: Promise<Account>[] = [];
@@ -524,16 +547,13 @@ async function opencode(home: string): Promise<Account[]> {
 // ── the host ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** This host's homes: its own, and on WSL each Windows profile beside it. */
-function homes(): { readonly home: string; readonly where: string }[] {
+function homes(unread: Unread[]): { readonly home: string; readonly where: string }[] {
   const out = [{ home: homedir(), where: "wsl" }];
   const users = "/mnt/c/Users";
-  try {
-    for (const u of readdirSync(users)) {
-      if (["Public", "Default", "Default User", "All Users", "desktop.ini"].includes(u)) continue;
-      out.push({ home: join(users, u), where: "win" });
-    }
-  } catch {
-    // not WSL, or C: not mounted
+  // Not there: not WSL, or C: not mounted.
+  for (const u of readAt(users, { where: "win" }, unread, (p) => readdirSync(p)) ?? []) {
+    if (["Public", "Default", "Default User", "All Users", "desktop.ini"].includes(u)) continue;
+    out.push({ home: join(users, u), where: "win" });
   }
   return out;
 }
@@ -548,14 +568,15 @@ function machineId(): string {
 
 export async function probe(): Promise<ProbeResult> {
   const jobs: Promise<Account | Account[] | undefined>[] = [];
+  const unread: Unread[] = [];
   const accountsDir = process.env["CLAUDE_ACCOUNTS_DIR"] ?? join(homedir(), ".claude-accounts");
-  for (const { home, where } of homes()) {
-    const configs = claudeConfigs(home, where, where === "wsl" ? accountsDir : undefined);
-    jobs.push(...configs.map(claude), agy(home, where), ...codexLogins(home, where).map(codexAccount));
-    if (where === "wsl") jobs.push(opencode(home));
+  for (const { home, where } of homes(unread)) {
+    const configs = claudeConfigs(home, where, where === "wsl" ? accountsDir : undefined, unread);
+    jobs.push(...configs.map((c) => claude(c, unread)), agy(home, where, unread), ...codexLogins(home, where, unread).map(codexAccount));
+    if (where === "wsl") jobs.push(opencode(home, unread));
   }
   const accounts = (await Promise.all(jobs)).flat().filter((a): a is Account => a !== undefined);
-  return { machineId: machineId(), hostname: hostname(), accounts };
+  return { machineId: machineId(), hostname: hostname(), accounts, ...(unread.length === 0 ? {} : { unread }) };
 }
 
 if (process.argv[1] === "-" || process.env["AI_USAGE_PROBE_RUN"] === "1") {
