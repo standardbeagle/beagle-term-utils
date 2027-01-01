@@ -2,7 +2,8 @@
 # install.sh — install the beagle-term-utils commands on this host: `ai-usage`, `fleet-queue` and `journal`.
 #
 # Each command is a small wrapper in ~/.local/bin that runs the TypeScript in this checkout with node (>= 26 runs .ts
-# itself; there is no build step), so updating the checkout updates the commands. See README.md.
+# itself; there is no build step), so updating the checkout updates the commands. A running ai-usage --status watcher
+# keeps the code it was started with, so this restarts it (ai-usage service restart). See README.md.
 #
 #   ./install.sh                     install or update the commands
 #   ./install.sh --machines <path>   the same, and point the config at your machines list (writes config.json once;
@@ -107,7 +108,7 @@ while [ $# -gt 0 ]; do
     --claude-caps) [ $# -ge 2 ] || { echo "--claude-caps needs a list of <name>=<percent>" >&2; exit 2; }; claude_caps=$2; shift
       for c in $claude_caps; do [[ $c =~ ^[^=]+=([1-9][0-9]?|100)$ ]] || { echo "--claude-caps: '$c' is not <name>=<1-100>" >&2; exit 2; }; done ;;
     --force) force=1 ;;
-    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
   shift
@@ -166,3 +167,8 @@ if offer ai-usage "What is left on each AI account you are signed in to, kept up
 else
   echo "! could not write the add-on offers in $OFFERS; the commands work without them" >&2
 fi
+
+# A running watcher is still on the code from before; where none runs, this starts none.
+AI_USAGE_BIN="${AI_USAGE_BIN:-$BIN/ai-usage}" "$BIN/ai-usage" service restart \
+  || echo "! a running ai-usage --status watcher may still be on the earlier code; try: ai-usage service restart" >&2
+exit 0

@@ -217,6 +217,7 @@ A status item goes with the terminal that set it, so a watcher started from a sh
 ```
 ai-usage service install   # keep the item up from now on (and start it now)
 ai-usage service check     # exit 0 when the item's watcher is running
+ai-usage service restart   # replace a running watcher by one on the installed code
 ai-usage service remove    # stop keeping it, and stop the watcher
 ```
 
@@ -227,6 +228,11 @@ runs, the timer goes and the watcher it kept ends, so one is left. Declined, not
 minute (`~/.config/systemd/user/ai-usage-status.{service,timer}`). `ensure` is idempotent: a watcher already running
 on this session server (the one it started, or one started by hand that owns the `ai-usage` item) is kept, and only a
 missing one is started, so there is never more than one. The state model is `models/status-keeper.kdl`.
+
+A watcher runs the code it was started with. `install.sh` therefore ends with `ai-usage service restart`, which replaces
+a running one, whatever keeps it, and starts none where none runs. Two cases it does not reach: a watcher running
+directly in a terminal, and a checkout updated without `install.sh`. Restart those yourself. Until then their readings
+are not used: the latest-reading file names the code that wrote it, and `--max-age` and `--open` skip one from other code.
 
 `--open` is the view as a click wants it: the panel shows at once, from the view's latest reading
 (`~/.cache/fleet-views/<view>.latest.json`, which every collection writes, so the `--status` watcher keeps it a few
